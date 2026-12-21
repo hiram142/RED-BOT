@@ -1,0 +1,94 @@
+"""Everything RED-BOT says to Metaculus goes through this class."""
+
+from typing import Any
+
+import requests
+from forecasting_tools import MetaculusClient
+from forecasting_tools.data_models.questions import (
+    BinaryQuestion,
+    MetaculusQuestion,
+    MultipleChoiceQuestion,
+)
+
+from red_bot.forecasts import Payload
+from red_bot.rules import require_allowed
+
+API_URL = "https://www.metaculus.com/api"
+
+
+class Site(MetaculusClient):
+    """The library's client, plus the reads needed to confirm what was published."""
+
+    def __init__(self, token: str, base_url: str = API_URL, pause: float = 3.5):
+        # base_url is always explicit: otherwise an environment variable could
+        # send the token to another server.
+        super().__init__(
+            base_url=base_url,
+            token=token,
+            sleep_seconds_between_requests=pause,
+            sleep_jitter_seconds=1 if pause else 0,
+        )
+        self._account: dict[str, Any] | None = None
+
+    def account(self) -> dict[str, Any]:
+        if self._account is None:
+            self._account = self._read("/users/me/")
+        return self._account
+
+    def open_questions(self, tournament: str) -> list[MetaculusQuestion]:
+        require_allowed(tournament)
+        return self.get_all_open_questions_from_tournament(tournament)
+
+    def send_forecast(self, question: MetaculusQuestion, payload: Payload) -> None:
+        if isinstance(question, BinaryQuestion):
+            send = self.post_binary_question_prediction
+        elif isinstance(question, MultipleChoiceQuestion):
+            send = self.post_multiple_choice_question_prediction
+        else:
+            send = self.post_numeric_question_prediction
+        send(question.id_of_question, payload)
+
+    def has_my_comment(self, post_id: int) -> bool:
+        """Bot comments start private and become public, so both kinds count."""
+        mine = {"post": post_id, "author": self.account()["id"], "limit": 1}
+        return any(
+            self._read("/comments/", {**mine, "is_private": private})["results"]
+            for private in ("true", "false")
+        )
+
+    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
+        """Reads the question again and compares what the site stored."""
+        found = self.get_question_by_post_id(
+            question.id_of_post, group_question_mode="unpack_subquestions"
+        )
+        for other in found if isinstance(found, list) else [found]:
+            if other.id_of_question == question.id_of_question:
+                mine = other.api_json["question"].get("my_forecasts") or {}
+                stored = (mine.get("latest") or {}).get("forecast_values")
+                return _same(stored, _as_stored(question, payload))
+        return False
+
+    def _read(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._sleep_between_requests()
+        response = requests.get(
+            self.base_url + path,
+            params=params,
+            headers={"Authorization": f"Token {self.token}"},
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+def _as_stored(question: MetaculusQuestion, payload: Payload) -> list[float]:
+    if isinstance(question, BinaryQuestion):
+        return [1 - payload, payload]
+    if isinstance(question, MultipleChoiceQuestion):
+        return [payload[option] for option in question.options]
+    return payload
+
+
+def _same(stored: list[float | None] | None, sent: list[float]) -> bool:
+    # The site keeps a null for each option that was removed from a question.
+    kept = [value for value in stored or [] if value is not None]
+    return len(kept) == len(sent) and all(abs(a - b) < 1e-6 for a, b in zip(kept, sent))
