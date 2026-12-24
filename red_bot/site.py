@@ -1,9 +1,10 @@
 """Everything RED-BOT says to Metaculus goes through this class."""
 
+import asyncio
 from typing import Any
 
 import requests
-from forecasting_tools import MetaculusClient
+from forecasting_tools import ApiFilter, MetaculusClient
 from forecasting_tools.data_models.questions import (
     BinaryQuestion,
     MetaculusQuestion,
@@ -36,8 +37,35 @@ class Site(MetaculusClient):
         return self._account
 
     def open_questions(self, tournament: str) -> list[MetaculusQuestion]:
+        """Every open question. On its own, the library stops after 100 posts.
+
+        The site never says which page is the last one, so this asks until a page
+        brings nothing new. Each page starts after the posts already found, so a
+        post that could not be read makes two pages overlap and leaves no gap.
+        """
         require_allowed(tournament)
-        return self.get_all_open_questions_from_tournament(tournament)
+        found: dict[int, MetaculusQuestion] = {}
+        while True:
+            posts = {question.id_of_post for question in found.values()}
+            try:
+                page = self._open_page(tournament, start=len(posts))
+            except requests.RequestException:
+                if found:  # better to go on with these than to lose the whole run
+                    return list(found.values())
+                raise
+            new = {q.id_of_question: q for q in page if q.id_of_question not in found}
+            if not new:
+                return list(found.values())
+            found |= new
+
+    def _open_page(self, tournament: str, start: int) -> list[MetaculusQuestion]:
+        wanted = ApiFilter(
+            allowed_tournaments=[tournament],
+            allowed_statuses=["open"],
+            group_question_mode="unpack_subquestions",
+            other_url_parameters={"offset": start},
+        )
+        return asyncio.run(self.get_questions_matching_filter(wanted))
 
     def send_forecast(self, question: MetaculusQuestion, payload: Payload) -> None:
         if isinstance(question, BinaryQuestion):

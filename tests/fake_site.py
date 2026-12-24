@@ -172,17 +172,27 @@ def store(question: dict, sent: dict) -> None:
 
 
 class FakeSite:
-    def __init__(self, posts: list[dict], is_bot: bool = True, strays: bool = False):
+    def __init__(
+        self,
+        posts: list[dict],
+        is_bot: bool = True,
+        strays: bool = False,
+        page: int = 100,
+    ):
         self.posts = {p["id"]: p for p in posts}
         self.is_bot = is_bot
         self.strays = strays  # also return posts from other tournaments
+        self.page = page  # the most posts that one request can get
         self.comments: list[dict] = []
         self.sent: list[tuple[str, dict]] = []  # every POST that arrived, in order
         self.refuse: dict[str, list[int]] = defaultdict(list)  # next errors, by path
         self.forgets: str | None = None  # says yes to this path, but keeps nothing
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(self))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # It looks 100 times a second if it has to stop, so tests end quickly.
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
 
     def paths(self) -> list[str]:
         return [path for path, _ in self.sent]
@@ -196,7 +206,7 @@ class FakeSite:
             return 200, {"id": ME, "username": "RED-BOT", "is_bot": self.is_bot}
         if path == "posts":
             found = [p for p in self.posts.values() if self._matches(p, query)]
-            return 200, {"next": None, "previous": None, "results": found}
+            return 200, self._cut(found, query)
         if path.startswith("posts/"):
             return 200, self.posts[int(path.split("/")[1])]
         if path == "comments":
@@ -207,8 +217,19 @@ class FakeSite:
             return 200, {"results": [c for c in here if c["is_private"] == private]}
         return 404, {"detail": "Not found."}
 
+    def _cut(self, posts: list[dict], query: dict) -> dict:
+        """One page, newest first. The real site does not count its posts, so it
+        links to a next page every time, even after the last one."""
+        start = int(query.get("offset", ["0"])[0])
+        end = start + min(int(query.get("limit", ["20"])[0]), self.page)
+        ordered = sorted(posts, key=lambda p: p["id"], reverse=True)
+        link = f"{self.url}/posts/?offset={end}"
+        return {"next": link, "previous": None, "results": ordered[start:end]}
+
     def _matches(self, post: dict, query: dict) -> bool:
         if kind_of(post) not in query["forecast_type"]:
+            return False
+        if post["status"] not in query.get("statuses", [post["status"]]):
             return False
         home = post["projects"]["default_project"]
         asked = query["tournaments"]

@@ -160,6 +160,28 @@ def test_the_command_prints_only_its_report(start):
     assert "private" not in done.stdout
 
 
+def test_finds_the_types_that_only_appear_on_the_second_page(start, capsys):
+    newer = [post(number, "binary") for number in range(10, 130)]
+    _, bot = start([*without("binary"), *newer])
+    assert bot() == 0
+    out = capsys.readouterr().out
+    assert "120 binary" in out
+    assert "ready: 4 of 4" in out
+
+
+def test_a_page_that_fails_leaves_a_note(start, capsys):
+    site, bot = start()
+    answer = site.get
+
+    def get(path, query):
+        later = path == "posts" and query["offset"] != ["0"]
+        return (404, {}) if later else answer(path, query)
+
+    site.get = get
+    assert bot("--publish") == 0
+    assert "note  1 hidden warning in forecasting_tools" in capsys.readouterr().out
+
+
 def test_an_unreadable_question_is_reported(start, capsys):
     broken = post(9, "numeric")
     broken["question"]["scaling"] = {"range_min": "secret value"}
