@@ -5,8 +5,8 @@ from forecasting_tools.data_models.questions import MetaculusQuestion
 TEST_AREA = "bot-testing-area"
 TEST_AREA_ID = 32977
 
-# Entering a tournament is a decision for the whole team. The first MiniBench is
-# the only one that counts for extra credits, so a test run must never reach it.
+# Entering a tournament is a decision for the whole team. Any MiniBench of the
+# season can earn credits for the next one, so a test run must never reach one.
 ALLOWED_TOURNAMENTS = frozenset({TEST_AREA})
 
 QUESTION_TYPES = ("binary", "multiple_choice", "numeric", "discrete")
