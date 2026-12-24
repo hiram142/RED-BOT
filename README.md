@@ -11,7 +11,7 @@ A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futur
 3. In **Actions → Bot testing area**, press **Run workflow**. It reads and checks everything but sends nothing.
 4. Run it again with **Send the fixed forecasts** ticked to publish.
 
-The last line of the run says how many question types worked. A second run skips what is already done.
+The last line of the run says how many question types worked. A second run skips what is already done. If only the comment failed, it sends only the comment.
 
 ## Run it on a computer
 

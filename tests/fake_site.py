@@ -184,6 +184,7 @@ class FakeSite:
         self.strays = strays  # also return posts from other tournaments
         self.page = page  # the most posts that one request can get
         self.comments: list[dict] = []
+        self.asked: list[str] = []  # the path of every GET that arrived, in order
         self.sent: list[tuple[str, dict]] = []  # every POST that arrived, in order
         self.refuse: dict[str, list[int]] = defaultdict(list)  # next errors, by path
         self.forgets: str | None = None  # says yes to this path, but keeps nothing
@@ -202,6 +203,7 @@ class FakeSite:
         return next(q for q in every if q["id"] == number)
 
     def get(self, path: str, query: dict) -> tuple[int, dict]:
+        self.asked.append(path)
         if path == "users/me":
             return 200, {"id": ME, "username": "RED-BOT", "is_bot": self.is_bot}
         if path == "posts":

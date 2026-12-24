@@ -1,6 +1,7 @@
 """Everything RED-BOT says to Metaculus goes through this class."""
 
 import asyncio
+import time
 from typing import Any
 
 import requests
@@ -84,17 +85,23 @@ class Site(MetaculusClient):
             for private in ("true", "false")
         )
 
-    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
-        """Reads the question again and compares what the site stored."""
+    def has_my_forecast(
+        self, question: MetaculusQuestion, payload: Payload, read_again: bool = True
+    ) -> bool:
+        """Whether the forecast that the site keeps for this question is this one.
+
+        With read_again=False, it looks at what the list of questions already said.
+        """
+        if not read_again:
+            return _same(_active_forecast(question), _as_stored(question, payload))
         found = self.get_question_by_post_id(
             question.id_of_post, group_question_mode="unpack_subquestions"
         )
-        for other in found if isinstance(found, list) else [found]:
-            if other.id_of_question == question.id_of_question:
-                mine = other.api_json["question"].get("my_forecasts") or {}
-                stored = (mine.get("latest") or {}).get("forecast_values")
-                return _same(stored, _as_stored(question, payload))
-        return False
+        return any(
+            _same(_active_forecast(other), _as_stored(question, payload))
+            for other in (found if isinstance(found, list) else [found])
+            if other.id_of_question == question.id_of_question
+        )
 
     def _read(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._sleep_between_requests()
@@ -106,6 +113,19 @@ class Site(MetaculusClient):
         )
         response.raise_for_status()
         return response.json()
+
+
+def _active_forecast(question: MetaculusQuestion) -> list[float | None] | None:
+    """My forecast, as the site returned it with the question.
+
+    None if there is none, or if it ended: a withdrawn forecast stays in the
+    history, but it no longer scores.
+    """
+    mine = question.api_json["question"].get("my_forecasts") or {}
+    latest = mine.get("latest") or {}
+    end = latest.get("end_time")
+    ended = end is not None and end <= time.time()
+    return None if ended else latest.get("forecast_values")
 
 
 def _as_stored(question: MetaculusQuestion, payload: Payload) -> list[float]:
