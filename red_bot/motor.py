@@ -126,17 +126,20 @@ def evaluate(
     window = _rules_1_to_5(series, dates, values, question, resampled=False)
     if isinstance(window, Rejection):
         return window
-    steps = _steps(window.dates, target)
+    weekdays = _skips_weekends(dates)
+    steps = _steps(window.dates, target, weekdays)
     if steps is None:
         return Rejection(6, PAST)
     every = 1
     if steps > MOST_STEPS:  # rule 6: a larger step, and back to rule 1
-        every = _spacing(dates, target)
+        every = _spacing(dates, target, weekdays)
         dates, values = dates[::-1][::every][::-1], values[::-1][::every][::-1]
-        window = _rules_1_to_5(series, dates, values, question, resampled=True)
+        window = _rules_1_to_5(
+            series, dates, values, question, resampled=True, weekdays=weekdays
+        )
         if isinstance(window, Rejection):
             return window
-        steps = _steps(window.dates, target)
+        steps = _steps(window.dates, target, weekdays)
     return _rule_7(window, steps, every)
 
 
@@ -192,6 +195,7 @@ def _rules_1_to_5(
     values: list[float],
     question: NumericQuestion,
     resampled: bool,
+    weekdays: bool = False,
 ) -> Window | Rejection:
     def failed(rule: int, reason: str) -> Rejection:
         return Rejection(rule, reason, resampled)
@@ -207,11 +211,12 @@ def _rules_1_to_5(
         return failed(1, NO_SOURCE)
 
     # 2. Dates: in strict order. Daily series: gaps of 5 days at most. Others:
-    # every gap between 0.5 and 1.5 times the median gap.
+    # every gap between 0.5 and 1.5 times the median gap. Once a daily series
+    # without weekends is resampled, its gaps are counted from Monday to Friday.
     if any(a == b for a, b in pairwise(dates)):  # dates are sorted by now
         return failed(2, SAME_DATE)
     window = Window(dates[-VALUES:], values[-VALUES:], log=False)
-    gaps = _gaps(window.dates)
+    gaps = _gaps(window.dates, weekdays)
     typical = median(gaps)
     if typical <= 1:
         if max(gaps) > LONGEST_DAILY_GAP:
@@ -247,30 +252,44 @@ def _number(value) -> float:
         return math.nan
 
 
-def _gaps(dates: list[date]) -> list[int]:
-    return [(b - a).days for a, b in pairwise(dates)]
+def _skips_weekends(dates: list[date]) -> bool:
+    """A daily series with nothing on Saturdays or Sundays, such as a market price.
+
+    From Friday to Monday it changes once, not three times, so rule 6 counts its
+    days from Monday to Friday. Holidays are not taken out.
+    """
+    daily = median(_gaps(dates[-VALUES:])) <= 1
+    return daily and all(day.weekday() < 5 for day in dates)
 
 
-def _steps(dates: list[date], target: date) -> int | None:
+def _days(start: date, end: date, weekdays: bool) -> int:
+    return int(np.busday_count(start, end)) if weekdays else (end - start).days
+
+
+def _gaps(dates: list[date], weekdays: bool = False) -> list[int]:
+    return [_days(a, b, weekdays) for a, b in pairwise(dates)]
+
+
+def _steps(dates: list[date], target: date, weekdays: bool) -> int | None:
     """Rule 6: whole steps of the median gap from the last value to the target.
 
     Halves round up, and a target after the last value is at least one step away.
     None when the series already covers the target's date.
     """
-    days = (target - dates[-1]).days
-    if days <= 0:
+    if target <= dates[-1]:
         return None
-    return max(1, math.floor(days / median(_gaps(dates[-VALUES:])) + 0.5))
+    step = median(_gaps(dates[-VALUES:], weekdays))
+    return max(1, math.floor(_days(dates[-1], target, weekdays) / step + 0.5))
 
 
-def _spacing(dates: list[date], target: date) -> int:
+def _spacing(dates: list[date], target: date, weekdays: bool) -> int:
     """Rule 6: the smallest k that, keeping every k-th value counted back from the
     last one, leaves the target at most 3 steps away. If the series runs out first,
     rule 1 rejects it on the second pass."""
     every = 2
     while True:
         kept = dates[::-1][::every][::-1]
-        if len(kept) < VALUES or _steps(kept, target) <= MOST_STEPS:
+        if len(kept) < VALUES or _steps(kept, target, weekdays) <= MOST_STEPS:
             return every
         every += 1
 

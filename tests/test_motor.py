@@ -72,8 +72,19 @@ def weekdays(n: int, start: date = date(2026, 6, 1)) -> list[date]:
     return list(itertools.islice((d for d in days if d.weekday() < 5), n))
 
 
+def market_days(last: int) -> list[date]:
+    """Some 100 weekdays in a row. The last one is a Monday for 0, a Friday for 4."""
+    return weekdays(101 + last)
+
+
 def every(days: int, n: int, start: date = START) -> list[date]:
     return [start + timedelta(days=days * i) for i in range(n)]
+
+
+def walk(n: int) -> list[float]:
+    """A price that starts near 100 and changes about 1% each time."""
+    steps = np.random.default_rng(3).normal(0, 0.01, n)
+    return (100 * np.exp(np.cumsum(steps))).tolist()
 
 
 def series(values=VALUES, dates=None, **changes) -> Series:
@@ -196,6 +207,17 @@ def test_rule_2_daily_series_allow_gaps_of_5_days(gap, passes):
     dates = every(1, 13)
     dates[7:] = [d + timedelta(days=gap - 1) for d in dates[7:]]
     found = evaluate(series(dates=dates), after(dates, 2), q)
+    assert (
+        isinstance(found, Predictive) if passes else found == Rejection(2, DAILY_HOLE)
+    )
+
+
+@pytest.mark.parametrize(("closed", "passes"), [(2, True), (3, False)])
+def test_rule_2_the_5_days_of_a_market_series_include_the_weekend(closed, passes):
+    _, q = question()
+    dates = weekdays(20)  # the last week starts at 15
+    del dates[15 : 15 + closed]  # Friday to Wednesday is 5 days; to Thursday, 6
+    found = evaluate(series(walk(20 - closed), dates), after(dates, 3), q)
     assert (
         isinstance(found, Predictive) if passes else found == Rejection(2, DAILY_HOLE)
     )
@@ -326,9 +348,7 @@ def test_rule_6_halves_round_up(days, steps, spacing):
 
 def test_rule_6_far_targets_use_a_larger_step():
     _, q = question()
-    rng = np.random.default_rng(3)
-    values = list(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 400))))
-    dates = weekdays(400)
+    values, dates = walk(400), weekdays(400)
     target = after(dates, 45)
     found = evaluate(series(values, dates), target, q)
     assert found.every > 1 and found.steps <= 3
@@ -338,8 +358,66 @@ def test_rule_6_far_targets_use_a_larger_step():
     )
     # the smallest such step: one less leaves the target more than 3 steps away
     shorter = dates[::-1][:: found.every - 1][::-1][-13:]
-    gap = median((b - a).days for a, b in itertools.pairwise(shorter))
-    assert math.floor(45 / gap + 0.5) > 3
+    gap = median(np.busday_count(a, b) for a, b in itertools.pairwise(shorter))
+    assert math.floor(np.busday_count(dates[-1], target) / gap + 0.5) > 3
+
+
+@pytest.mark.parametrize("last", range(5), ids=["Mon", "Tue", "Wed", "Thu", "Fri"])
+def test_rule_6_market_series_pass_from_1_to_30_days(last):
+    """At 4, 5 and 6 days they were refused: every second value left uneven gaps."""
+    _, q = question()
+    dates = market_days(last)
+    for days in range(1, 31):
+        found = evaluate(series(walk(len(dates)), dates), after(dates, days), q)
+        assert isinstance(found, Predictive) and found.steps <= 3, (days, found)
+
+
+@pytest.mark.parametrize(
+    ("last", "days", "steps", "spacing"),
+    [
+        (4, 3, 1, 1),  # Friday to Monday is one change of the series, not three
+        (4, 1, 1, 1),  # on a Saturday, the next value
+        (3, 4, 2, 1),  # Thursday to Monday
+        (2, 5, 3, 1),  # Wednesday to Monday
+        (0, 4, 2, 2),  # Monday to Friday is four changes: two steps of two
+        (1, 6, 2, 2),  # Tuesday to Monday
+        (0, 7, 3, 2),  # five changes: 2.5 steps of two, rounded up
+    ],
+)
+def test_rule_6_market_series_count_from_monday_to_friday(last, days, steps, spacing):
+    _, q = question()
+    dates = market_days(last)
+    values = walk(len(dates))
+    found = evaluate(series(values, dates), after(dates, days), q)
+    assert (found.steps, found.every) == (steps, spacing)
+    kept = values[::-1][::spacing][::-1]
+    assert (found.last, found.center, found.scale) == pytest.approx(
+        by_hand(kept, steps)
+    )
+
+
+def test_rule_6_a_holiday_does_not_stop_a_market_series():
+    _, q = question()
+    dates = market_days(0)
+    del dates[-4]  # every second value now has a gap of three weekdays
+    found = evaluate(series(walk(len(dates)), dates), after(dates, 4), q)
+    assert (found.steps, found.every) == (2, 2)
+
+
+def test_rule_6_daily_series_with_weekends_count_every_day():
+    _, q = question()
+    dates = every(1, 52)  # a price that trades every day; the last one is a Friday
+    given = series(walk(len(dates)), dates)
+    assert evaluate(given, after(dates, 3), q).steps == 3
+    found = evaluate(given, after(dates, 5), q)
+    assert (found.steps, found.every) == (3, 2)
+
+
+def test_rule_6_one_weekend_value_is_enough_to_count_every_day():
+    _, q = question()
+    dates = market_days(4)
+    dates[0] -= timedelta(days=1)  # the first Monday becomes a Sunday
+    assert evaluate(series(walk(105), dates), after(dates, 3), q).steps == 3
 
 
 def test_rule_6_goes_back_to_rule_1():
