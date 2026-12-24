@@ -382,6 +382,7 @@ def test_rule_6_market_series_pass_from_1_to_30_days(last):
         (0, 4, 2, 2),  # Monday to Friday is four changes: two steps of two
         (1, 6, 2, 2),  # Tuesday to Monday
         (0, 7, 3, 2),  # five changes: 2.5 steps of two, rounded up
+        (4, 21, 3, 5),  # fifteen changes: three steps of a week
     ],
 )
 def test_rule_6_market_series_count_from_monday_to_friday(last, days, steps, spacing):
@@ -413,10 +414,11 @@ def test_rule_6_daily_series_with_weekends_count_every_day():
     assert (found.steps, found.every) == (3, 2)
 
 
-def test_rule_6_one_weekend_value_is_enough_to_count_every_day():
+@pytest.mark.parametrize("day", [1, 2], ids=["Sunday", "Saturday"])
+def test_rule_6_one_weekend_value_is_enough_to_count_every_day(day):
     _, q = question()
     dates = market_days(4)
-    dates[0] -= timedelta(days=1)  # the first Monday becomes a Sunday
+    dates[0] -= timedelta(days=day)  # it was a Monday
     assert evaluate(series(walk(105), dates), after(dates, 3), q).steps == 3
 
 
