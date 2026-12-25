@@ -40,6 +40,8 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 | `main.py` | Reads the options, runs the bot and prints the report |
 | `red_bot/rules.py` | Which tournaments and question types are allowed |
 | `red_bot/forecasts.py` | Makes the forecasts; fixed values for now |
+| `red_bot/curves.py` | Smooth curves for numeric and discrete questions |
+| `red_bot/motor.py` | The statistical motor and its rules; not used by the bot yet |
 | `red_bot/checks.py` | Checks a forecast against the site's rules |
 | `red_bot/site.py` | Talks to Metaculus |
 | `red_bot/runner.py` | Handles one question at a time |
