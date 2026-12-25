@@ -101,7 +101,7 @@ def handle(
         spending = None
         if publish and least is not None:
             step = "setting the money aside"
-            spending = _set_aside(site, question, least(question), repeat)
+            spending = _set_aside(site, question, least, repeat)
             make = partial(make, dollars=spending.dollars)
             step = "making the forecast"
         forecast = make(question)
@@ -125,7 +125,10 @@ def handle(
 
 
 def _set_aside(
-    site: Site, question: MetaculusQuestion, least: float, repeat: bool
+    site: Site,
+    question: MetaculusQuestion,
+    least: Callable[[MetaculusQuestion], float],
+    repeat: bool,
 ) -> Spending:
     """Notes on the site that this run can spend all the money left for a question.
 
@@ -135,13 +138,16 @@ def _set_aside(
     post, number = question.id_of_post, question.id_of_question
     earlier = by_run(site.my_comments(post), number)
     left = round(MOST_PER_QUESTION - sum(earlier.values()), 6)
-    if left < least:
-        raise Refused(NOT_ENOUGH)
     if len(earlier) >= MOST_TRIES:
         raise Refused(TRIED)
+    if left <= 0:
+        raise Refused(NOT_ENOUGH)
     # The list of questions may be old, and another run may have finished since then.
     if earlier and not repeat and site.my_forecast(question) is not None:
         raise Refused(TAKEN)
+    # To know the least, the bot reads the sources of the question, so this goes last.
+    if left < least(question):
+        raise Refused(NOT_ENOUGH)
 
     mine = Spending(number, run=uuid4().hex[:8], dollars=left, done=False)
     try:
