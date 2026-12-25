@@ -31,6 +31,16 @@ LINES = frozenset(
 HEADINGS = frozenset("h1 h2 h3 h4 h5 h6 caption figcaption".split())
 EMPTY = frozenset("area base br col embed hr img input link meta source wbr".split())
 
+NUMBER = re.compile(r"[-+−]?[$€£¥]?[\d.,]*\d%?")
+# They say nothing about what a text is about.
+COMMON = frozenset(
+    "a about after all an and any are as at be been by can data date day do does each "
+    "end for from had has have how if in into is it its latest many may month more most "
+    "much new no not number of on one only or other our per report reported result see "
+    "since than that the their them there these they this time to total up update us use "
+    "value was were what when where which who will with would year you your".split()
+)
+
 
 @dataclass(frozen=True)
 class Table:
@@ -52,6 +62,12 @@ class Document:
 
     def tables(self) -> list[Table]:
         return [block for block in self.blocks if isinstance(block, Table)]
+
+
+def words(text: str) -> set[str]:
+    """The words that say what a text is about, without capital letters or plurals."""
+    found = set(re.findall(r"[^\W_]{2,}", text.lower())) - COMMON
+    return {re.sub(r"(?<=\w\w[^\Ws])s$", "", word) for word in found} - COMMON
 
 
 def read(page: Page) -> Document:
@@ -98,7 +114,9 @@ class _Reader(HTMLParser):
             if tag == self._skip[0]:
                 self._skip.append(tag)
             return
-        if tag in SKIPPED or (tag not in EMPTY and _hidden(dict(attrs))):
+        # The names of the columns are buttons in a table that people can sort.
+        skipped = tag in SKIPPED and not (tag == "button" and self._grids)
+        if skipped or (tag not in EMPTY and _hidden(dict(attrs))):
             self._skip.append(tag)
             return
         if tag == "table":
@@ -250,7 +268,19 @@ def _fill(rows: list[list[tuple[str, int, int, bool]]]) -> tuple[tuple, int]:
             break
     width = max(map(len, filled), default=0)
     whole = tuple(tuple(row + [""] * (width - len(row))) for row in filled)
+    if not header and _starts_with_names(whole):
+        header = 1
     return whole, min(header, max(len(whole) - 1, 0))
+
+
+def _starts_with_names(rows: tuple[tuple[str, ...], ...]) -> bool:
+    """Whether the first row has the names of the columns, although nothing marks it."""
+    first, rest = rows[:1], rows[1:4]
+    return any(map(_has_numbers, rest)) and not any(map(_has_numbers, first))
+
+
+def _has_numbers(row: tuple[str, ...]) -> bool:
+    return any(NUMBER.fullmatch(cell) for cell in row)
 
 
 # ------------------------------------------------------------------------------- CSV
@@ -271,7 +301,10 @@ def _from_csv(text: str) -> Table | None:
     mark = max(marks, key=marks.get)
     if not marks[mark]:
         return None
-    rows = list(csv.reader(StringIO("\n".join(lines)), delimiter=mark))
+    try:
+        rows = list(csv.reader(StringIO("\n".join(lines)), delimiter=mark))
+    except csv.Error:  # a cell that never ends
+        return None
     widths = [len(row) for row in rows]
     width = max(set(widths), key=widths.count)
     cells = [
@@ -280,8 +313,7 @@ def _from_csv(text: str) -> Table | None:
     cells = cells[: MOST_CELLS // max(width, 1)]
     if width < 2 or len(cells) < 2:
         return None
-    named = not any(re.fullmatch(r"[-+]?[\d.,]+%?", cell) for cell in cells[0])
-    return Table(tuple(cells), header=int(named))
+    return Table(tuple(cells), header=int(not _has_numbers(cells[0])))
 
 
 # ------------------------------------------------------------------------------ JSON

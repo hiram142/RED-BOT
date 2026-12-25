@@ -1,0 +1,358 @@
+"""Finds the public series that a question asks about, in the tables of its sources.
+
+It never guesses. A question can ask for something that is not one value of a series, a
+date can be read in two ways, and two columns can look right. Then there is no series,
+and the reason is a fixed phrase, safe for a public log.
+"""
+
+import re
+from calendar import monthrange
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum
+from itertools import pairwise
+from statistics import StatisticsError, correlation, median
+
+from forecasting_tools.data_models.questions import NumericQuestion
+
+from red_bot.motor import VALUES, Kind, Series
+from red_bot.pages import Table, words
+
+OTHER = "the question asks for something else than one value of a series"
+NO_TABLE = "no table has 13 values with their dates"
+NO_DATE = "the question's date does not fit the dates of any table"
+UNRELATED = "no table says that it is about the question"
+SEVERAL = "more than one column could be the right one"
+REASONS = (OTHER, NO_TABLE, NO_DATE, UNRELATED, SEVERAL)
+
+# Words of a title that ask for something else than one value of a series: the highest
+# or the lowest one, a change, a difference, or what piles up until a date.
+NOT_ONE_VALUE = re.compile(
+    r"\b(highest|lowest|maximum|minimum|max|min|peak|record|range|chang\w+|increas\w+|"
+    r"decreas\w+|differ\w*|gains?|loss|losses|rise|rises|fall|falls|drops?|grow\w*|"
+    r"exceed\w*|outperform\w*|returns?|adds?|added|more|less|fewer|than|between|minus|"
+    r"versus|vs|spread|gap|margin|lead|ratio|sum|combined|cumulative|before|until|"
+    r"through|since|compared|week of|days|times)\b",
+    re.IGNORECASE,
+)
+
+# What a value measures, by the words of the question. The first one that fits counts.
+KINDS = (
+    (Kind.PRICE, r"\bexchange rates?\b"),
+    (Kind.PERCENTAGE, r"%|\bpercent|\bshare of\b|\bapproval\b|\bfavorability\b"),
+    (Kind.RATE, r"\brates?\b|\byields?\b|\binflation\b"),
+    (Kind.PRICE, r"\bprices?\b|\bclos(e|es|ed|ing)\b|\bsettle"),
+    (Kind.INDEX, r"\bindex\b"),
+    (Kind.COUNT, r"\bhow many\b|\bnumber of\b|\bcount\b"),
+)
+
+# Rule 4 of the motor: what follows the seasons, the holidays or the days of the week.
+SEASONAL = re.compile(
+    r"\b(rain\w*|precipitation|snow\w*|sea ice|ice extent|temperatures?|weather|"
+    r"travel\w*|passengers?|flights?|airports?|airlines?|visitors?|touris\w+|arrivals|"
+    r"holidays?|hurricanes?|cyclones?|storms?|wildfires?|flu|influenza|dengue|west nile|"
+    r"pollen|harvest\w*|crops?|heating|gas storage)\b",
+    re.IGNORECASE,
+)
+# Days from one value to the next, and how many values make a week or a year.
+SEASONS = {(1, 1): 7, (5, 9): 52, (28, 31): 12, (89, 93): 4}
+REPEATS = 0.5  # correlation of the changes with those of one season before
+FEWEST_SEASONS, MOST_SEASONS = 4, 6  # to measure it
+
+
+class Period(Enum):
+    """What a date names."""
+
+    DAY = "day"
+    MONTH = "month"
+    QUARTER = "quarter"
+    YEAR = "year"
+
+
+@dataclass(frozen=True)
+class Source:
+    """The tables of one page."""
+
+    url: str
+    title: str
+    tables: Sequence[Table]
+
+
+@dataclass(frozen=True)
+class Found:
+    series: Series
+    target: date  # of the value that the question asks for, on the series' own calendar
+
+
+@dataclass(frozen=True)
+class _Column:
+    url: str
+    about: str  # the titles of its page and its table
+    name: str
+    period: Period
+    dates: tuple[date, ...]  # from the oldest one
+    values: tuple[float, ...]
+
+    def gap(self) -> float:
+        return median((b - a).days for a, b in pairwise(self.dates[-VALUES:]))
+
+
+def find(
+    question: NumericQuestion, sources: Iterable[Source], today: date
+) -> Found | str:
+    """The series that holds the answer, or the reason why there is none.
+
+    It leaves out the values from `today` on, because they are not final yet.
+    """
+    title = f"{question.question_text} ({question.group_question_option or ''})"
+    if NOT_ONE_VALUE.search(title):
+        return OTHER
+    columns = [
+        column
+        for source in sources
+        for table in source.tables
+        for column in _columns(source, table, today)
+    ]
+    if not columns:
+        return NO_TABLE
+    asked = moments(title)
+    targets = {c: target for c in columns if (target := _target(c, asked))}
+    if not targets:
+        return NO_DATE
+
+    # "What will X close at?" has all the words of "Close", but not those of "Adj Close".
+    # If the title names no column, there must be only one.
+    about = _plain(title)
+    named = {c: len(_plain(c.name)) for c in targets if _plain(c.name) <= about}
+    most = max(named.values(), default=0)
+    best = [c for c in targets if not most or named.get(c) == most]
+    # The same table can be in two pages.
+    if len({(c.dates[-VALUES:], c.values[-VALUES:]) for c in best}) > 1:
+        return SEVERAL
+    column = best[0]
+    shared = about & _plain(f"{column.name} {column.about}")
+    if all(word.isdigit() for word in shared):
+        return UNRELATED
+    return Found(_series(question, title, column), targets[column])
+
+
+def _plain(text: str) -> set[str]:
+    return {re.sub("^clos(e|es|ed|ing)$", "close", word) for word in words(text)}
+
+
+def _series(question: NumericQuestion, title: str, column: _Column) -> Series:
+    text = f"{title} {question.unit_of_measure or ''} {column.name}"
+    fits = (kind for kind, sign in KINDS if re.search(sign, text, re.IGNORECASE))
+    kind = next(fits, Kind.OTHER)
+    unit = re.search(r"\(([^()]+)\)|([%$€£])", column.name)
+    return Series(
+        dates=column.dates,
+        values=column.values,
+        unit=question.unit_of_measure
+        or (unit and (unit[1] or unit[2]))
+        or ("points" if kind is Kind.INDEX else ""),
+        source=f"{column.url} {column.name}".strip(),
+        kind=kind,
+        seasonal=bool(SEASONAL.search(f"{title} {column.name} {column.about}"))
+        or _repeats(column),
+    )
+
+
+def _repeats(column: _Column) -> bool:
+    """Whether the changes look like those of one season before."""
+    gap = column.gap()
+    lag = next((n for (low, high), n in SEASONS.items() if low <= gap <= high), None)
+    if lag is None or (lag == 7 and all(day.weekday() < 5 for day in column.dates)):
+        return False  # a market that closes on weekends has no such weeks
+    changes = [b - a for a, b in pairwise(column.values)][-MOST_SEASONS * lag :]
+    if len(changes) < FEWEST_SEASONS * lag:
+        return False
+    try:
+        return correlation(changes[lag:], changes[:-lag]) > REPEATS
+    except StatisticsError:  # they are all the same
+        return False
+
+
+# ------------------------------------------------------------------------------ dates
+
+NAMES = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+ORDINALS = "first second third fourth".split()
+NAME = (
+    r"(?P<name>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
+    r"aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+)
+WEEKDAY = r"(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,? )?"
+DAY, MONTH = r"(?P<day>\d{1,2})", r"(?P<month>\d{1,2})"
+YEAR, QUARTER = r"(?P<year>(?:18|19|20)\d\d)", r"q(?P<quarter>[1-4])"
+
+# How a date can be written, in a table or in a title. The first ones go first, because
+# "August 17, 2026" also has a year in it.
+ANYWHERE = [
+    (Period.DAY, rf"{YEAR}-{MONTH}-{DAY}"),
+    (Period.DAY, rf"{WEEKDAY}{NAME} {DAY}(?:st|nd|rd|th)?,? {YEAR}"),
+    (Period.DAY, rf"{WEEKDAY}{DAY}(?:st|nd|rd|th)?[- ]{NAME},?[- ]{YEAR}"),
+    (Period.MONTH, rf"{NAME},?[- ]{YEAR}"),
+    (Period.QUARTER, rf"{QUARTER}[- ]?{YEAR}"),
+    (Period.QUARTER, rf"{YEAR}[- ]?{QUARTER}"),
+    (Period.YEAR, YEAR),
+]
+IN_TABLES = [
+    *ANYWHERE,
+    (Period.DAY, rf"{YEAR}-{MONTH}-{DAY}[T ]\d.*"),
+    (Period.DAY, rf"{YEAR}[/.]{MONTH}[/.]{DAY}"),
+    (Period.DAY, rf"{MONTH}[/.-]{DAY}[/.-]{YEAR}"),
+    (Period.DAY, rf"{DAY}[/.-]{MONTH}[/.-]{YEAR}"),
+    (Period.MONTH, rf"{YEAR}[- ]{NAME}"),
+    (Period.MONTH, rf"{YEAR}[-/m]{MONTH}"),
+]
+IN_TITLES = [
+    (Period.QUARTER, rf"(?P<ordinal>{'|'.join(ORDINALS)}) quarter (?:of )?{YEAR}"),
+    (Period.MONTH, rf"{NAME}-(?P<short>\d\d)"),  # "Sep-25" in the name of a subquestion
+    *ANYWHERE,
+]
+IN_TABLES = [(period, re.compile(p, re.IGNORECASE)) for period, p in IN_TABLES]
+IN_TITLES = [
+    (period, re.compile(rf"(?<![\w/-]){p}(?![\w/-])", re.IGNORECASE))
+    for period, p in IN_TITLES
+]
+MOSTLY = 0.8  # of the cells of a column of dates. The others can be a total or a note
+
+
+def moments(title: str) -> dict[Period, set[date]]:
+    """The days, months, quarters and years in a title, by the first day of each one.
+
+    It is empty if the title names a month without its year.
+    """
+    found = defaultdict(set)
+    for period, pattern in IN_TITLES:
+        for match in pattern.finditer(title):
+            if day := _date(match):
+                found[period].add(day)
+        title = pattern.sub(" ", title)
+    # Only with a capital letter, because "may" is also a verb.
+    return {} if re.search(rf"\b(?=[A-Z])(?i:{NAME})\b", title) else found
+
+
+def _date(match: re.Match) -> date | None:
+    """The first day of what a match names."""
+    parts = defaultdict(lambda: None, match.groupdict())
+    year = int(parts["year"] or 2000 + int(parts["short"]))
+    if parts["name"]:
+        month = NAMES.index(parts["name"][:3].lower()) + 1
+    elif parts["ordinal"]:
+        month = 3 * ORDINALS.index(parts["ordinal"].lower()) + 1
+    elif parts["quarter"]:
+        month = 3 * int(parts["quarter"]) - 2
+    else:
+        month = int(parts["month"] or 1)
+    try:
+        return date(year, month, int(parts["day"] or 1))
+    except ValueError:
+        return None
+
+
+def _target(column: _Column, asked: dict[Period, set[date]]) -> date | None:
+    """The date of the answer, on the calendar of a column."""
+    named = {period for period, dates in asked.items() if dates}
+    period, gap, last = column.period, column.gap(), column.dates[-1]
+    month_ends = False
+    if period is Period.DAY and 28 <= gap <= 31:
+        # One value per month. On the first or the last day, it is the value of that
+        # month. On any other day, it can be the date when an older one was published.
+        recent = column.dates[-VALUES:]
+        month_ends = all(day == _end(Period.MONTH, day) for day in recent)
+        if not month_ends and any(day.day > 1 for day in recent):
+            return None
+        period = Period.MONTH
+    if period is Period.DAY and not (gap <= 1 or 5 <= gap <= 9):
+        return None
+    # A title can also say on which day the value of a month will be published.
+    if len(asked.get(period, ())) != 1 or not named <= {period, Period.DAY}:
+        return None
+    (target,) = asked[period]
+    if period is Period.DAY and gap > 1 and target.weekday() != last.weekday():
+        return None  # which week is it?
+    return _end(period, target) if month_ends else target
+
+
+def _end(period: Period, day: date) -> date:
+    """The last day of the day, month, quarter or year that holds a day."""
+    month = {
+        Period.DAY: None,
+        Period.MONTH: day.month,
+        Period.QUARTER: (day.month + 2) // 3 * 3,
+        Period.YEAR: 12,
+    }[period]
+    return date(day.year, month, monthrange(day.year, month)[1]) if month else day
+
+
+# ------------------------------------------------------------------------------ cells
+
+NUMBER = re.compile(
+    r"([-+−]?)\s*[$€£¥]?\s*((?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:e[-+]?\d+)?)\s*%?",
+    re.IGNORECASE,
+)
+NOTHING = frozenset(["", "-", "–", "—", ".", "n/a", "na", "nan", "null", "none"])
+
+
+def _columns(source: Source, table: Table, today: date) -> Iterator[_Column]:
+    """The columns of numbers of a table that has only one column of dates."""
+    if not (dated := dates_of(table)):
+        return
+    where, period, dates = dated
+    columns = zip(*table.rows[table.header :])
+    for place, (name, column) in enumerate(zip(table.names(), columns)):
+        numbers = None if place == where else _numbers(column)
+        if numbers is None:
+            continue
+        known = [
+            (day, number)
+            for day, number in zip(dates, numbers)
+            if day and number is not None and _end(period, day) < today
+        ]
+        if len(known) >= VALUES:
+            days, values = zip(*sorted(known))
+            about = f"{source.title} {table.title}"
+            yield _Column(source.url, about, name, period, days, values)
+
+
+def dates_of(table: Table) -> tuple[int, Period, list[date | None]] | None:
+    """The only column of dates in a table: its place, what each date names, and the
+    dates of the rows."""
+    columns = enumerate(zip(*table.rows[table.header :]))
+    found = [(place, *read) for place, cells in columns if (read := _dates(cells))]
+    return found[0] if len(found) == 1 else None
+
+
+def _dates(cells: Sequence[str]) -> tuple[Period, list[date | None]] | None:
+    """The dates of a column, if all of them are written in one way and only one way
+    can be right. 01/02/2026 can be in January or in February."""
+    ways = []
+    first = [cell for cell in cells if cell][:VALUES]
+    for period, pattern in IN_TABLES:
+        if not any(map(pattern.fullmatch, first)):
+            continue
+        matches = (pattern.fullmatch(cell) for cell in cells)
+        dates = [_date(match) if match else None for match in matches]
+        count = len(dates) - dates.count(None)
+        if count >= max(VALUES, MOSTLY * sum(map(bool, cells))):
+            ways.append((period, dates))
+    return ways[0] if len(ways) == 1 else None
+
+
+def _numbers(cells: Sequence[str]) -> list[float | None] | None:
+    """The numbers of a column, and None where it has nothing. If a cell says anything
+    else, such as "5.2 million", nobody can tell what the others mean."""
+    numbers: list[float | None] = []
+    for cell in cells:
+        match = NUMBER.fullmatch(cell)
+        if cell.lower() in NOTHING:
+            numbers.append(None)
+        elif match and match[2]:
+            number = float(match[2].replace(",", ""))
+            numbers.append(-number if match[1] in ("-", "−") else number)
+        else:
+            return None
+    return numbers

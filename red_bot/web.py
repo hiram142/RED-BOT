@@ -3,15 +3,17 @@
 The addresses come from the text of a question, so any of them could be a trap. The bot
 only connects to public addresses, on the usual ports. It asks robots.txt first, says
 who it is, and drops a page that is too big or too slow. It never sends a key, a cookie
-or a password.
+or a password, and it never opens a site that is closed in `rules.py`.
 
 Every reason is a fixed phrase without the address, because run logs are public.
 """
 
 import http.client
 import ipaddress
+import queue
 import re
 import socket
+import threading
 import time
 import zlib
 from collections.abc import Callable
@@ -22,6 +24,8 @@ import certifi
 import urllib3
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+from red_bot.rules import CLOSED_SITES
 
 NAME = "RED-BOT"  # what robots.txt can call this bot
 HEADERS = {
@@ -49,7 +53,15 @@ READABLE = {
     "text/json",
 }
 
+# Only these are used to read a page. Python knows others, and with some of them a page
+# could keep the bot busy for minutes.
+CHARSETS = (
+    r"utf-?(8|16)|(us-)?ascii|iso-?8859-\d+|latin-?1|(windows|cp)-?125\d|"
+    r"gb(k|2312|18030)|big5|shift[_-]jis|euc-(jp|kr)|koi8-[ru]"
+)
+
 NOT_WEB = "its address is not a normal web address"
+CLOSED = "the team has not approved its site"
 NOT_PUBLIC = "its address is not public"
 NO_ADDRESS = "its address does not exist"
 NO_CONNECTION = "the connection failed"
@@ -95,7 +107,9 @@ class Web:
     def read(self, url: str) -> Page:
         url = urldefrag(url).url
         deadline = time.monotonic() + PATIENCE
-        return _once(self._pages, url, lambda: self._read(url, deadline))
+        return _once(
+            self._pages, url, lambda: _in_time(lambda: self._read(url, deadline))
+        )
 
     def _read(self, url: str, deadline: float) -> Page:
         for _ in range(MOST_HOPS + 1):
@@ -174,6 +188,31 @@ def _once(known: dict, key: str, find: Callable):
     return known[key]
 
 
+def _in_time(work: Callable):
+    """What `work` gives, or the error that it raises, if it comes in time.
+
+    A name that does not resolve, or a server that sends one letter now and then, could
+    take hours. Python cannot stop that wait, so it happens in another thread, and the
+    bot leaves it there.
+    """
+    done: queue.SimpleQueue = queue.SimpleQueue()
+
+    def run() -> None:
+        try:
+            done.put((work(), None))
+        except Exception as error:
+            done.put((None, error))
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        found, error = done.get(timeout=PATIENCE)
+    except queue.Empty:
+        raise Unread(TOO_SLOW) from None
+    if error:
+        raise error
+    return found
+
+
 def _check(url: str) -> str:
     """The host of a normal web address. Anything else is refused."""
     try:
@@ -184,9 +223,14 @@ def _check(url: str) -> str:
     usual = PORTS.get(parts.scheme)
     if usual is None or port not in (None, usual):
         raise Unread(NOT_WEB)
-    if not parts.hostname or parts.username is not None or parts.password is not None:
+    if parts.username is not None or parts.password is not None:
         raise Unread(NOT_WEB)
-    return parts.hostname
+    host = (parts.hostname or "").rstrip(".")
+    if not host or not host.isascii():  # other letters could hide a closed site
+        raise Unread(NOT_WEB)
+    if any(f".{host}".endswith(f".{site}") for site in CLOSED_SITES):
+        raise Unread(CLOSED)
+    return host
 
 
 def _next(url: str, answer: _Answer) -> str:
@@ -232,6 +276,8 @@ def _decode(body: bytes, charset: str | None) -> str:
             rb"<meta[^>]+charset=[\"']?([\w.:-]+)", body[:4096], re.IGNORECASE
         )
         charset = said[1].decode() if said else "utf-8"
+    if not re.fullmatch(CHARSETS, charset, re.IGNORECASE):
+        charset = "utf-8"
     try:
         return body.decode(charset)
     except (LookupError, UnicodeDecodeError):
