@@ -1,0 +1,73 @@
+# Measures how late GitHub starts scheduled runs, to choose how the bot will start by itself.
+# Every run is empty. It has no keys and never calls Metaculus.
+#
+# GitHub tells a run which line below started it, but not the hour it was planned for.
+# With one line for each half hour, the line gives the hour.
+#
+# The lines work only in December and January, so the runs stop after January 31, 2027.
+# Delete this file once the bot has its own schedule.
+name: Schedule check
+run-name: ${{ github.event.schedule || 'Not from the schedule' }}
+on:
+  pull_request: # tests the job when this file changes
+    paths: [.github/workflows/schedule_check.yml]
+  schedule: # minute, hour (UTC), day, months, weekday
+    - cron: "7 0 * 1,12 *"
+    - cron: "37 0 * 1,12 *"
+    - cron: "7 1 * 1,12 *"
+    - cron: "37 1 * 1,12 *"
+    - cron: "7 2 * 1,12 *"
+    - cron: "37 2 * 1,12 *"
+    - cron: "7 3 * 1,12 *"
+    - cron: "37 3 * 1,12 *"
+    - cron: "7 4 * 1,12 *"
+    - cron: "37 4 * 1,12 *"
+    - cron: "7 5 * 1,12 *"
+    - cron: "37 5 * 1,12 *"
+    - cron: "7 6 * 1,12 *"
+    - cron: "37 6 * 1,12 *"
+    - cron: "7 7 * 1,12 *"
+    - cron: "37 7 * 1,12 *"
+    - cron: "7 8 * 1,12 *"
+    - cron: "37 8 * 1,12 *"
+    - cron: "7 9 * 1,12 *"
+    - cron: "37 9 * 1,12 *"
+    - cron: "7 10 * 1,12 *"
+    - cron: "37 10 * 1,12 *"
+    - cron: "7 11 * 1,12 *"
+    - cron: "37 11 * 1,12 *"
+    - cron: "7 12 * 1,12 *"
+    - cron: "37 12 * 1,12 *"
+    - cron: "7 13 * 1,12 *"
+    - cron: "37 13 * 1,12 *"
+    - cron: "7 14 * 1,12 *"
+    - cron: "37 14 * 1,12 *"
+    - cron: "7 15 * 1,12 *"
+    - cron: "37 15 * 1,12 *"
+    - cron: "7 16 * 1,12 *"
+    - cron: "37 16 * 1,12 *"
+    - cron: "7 17 * 1,12 *"
+    - cron: "37 17 * 1,12 *"
+    - cron: "7 18 * 1,12 *"
+    - cron: "37 18 * 1,12 *"
+    - cron: "7 19 * 1,12 *"
+    - cron: "37 19 * 1,12 *"
+    - cron: "7 20 * 1,12 *"
+    - cron: "37 20 * 1,12 *"
+    - cron: "7 21 * 1,12 *"
+    - cron: "37 21 * 1,12 *"
+    - cron: "7 22 * 1,12 *"
+    - cron: "37 22 * 1,12 *"
+    - cron: "7 23 * 1,12 *"
+    - cron: "37 23 * 1,12 *"
+permissions: {}
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          LINE: ${{ github.event.schedule || '37 8 * 1,12 *' }} # an example, for pull requests
+        run: |
+          read -r minute hour _ <<< "$LINE"
+          printf 'Planned for %02d:%02d and started at %s (UTC)\n' "$hour" "$minute" "$(date -u +'%F %T')"

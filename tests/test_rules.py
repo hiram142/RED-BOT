@@ -91,10 +91,21 @@ def test_the_token_is_only_used_when_someone_presses_run():
         block = re.search(r"^on:\n((?: .*\n)+)", file.read_text(), re.MULTILINE)[1]
         triggers[file.name] = re.findall(r"^  (\w+):", block, re.MULTILINE)
     assert triggers == {
+        "schedule_check.yml": ["pull_request", "schedule"],
         "test_area.yml": ["workflow_dispatch"],
         "tests.yml": ["push", "pull_request"],
     }
-    assert "secrets" not in (WORKFLOWS / "tests.yml").read_text()
+    for name in ("schedule_check.yml", "tests.yml"):
+        assert "secrets" not in (WORKFLOWS / name).read_text()
+
+
+def test_the_schedule_check_has_a_line_for_each_half_hour_and_stops_after_january():
+    text = (WORKFLOWS / "schedule_check.yml").read_text()
+    lines = re.findall(r'- cron: "(\d+) (\d+) \* 1,12 \*"', text)
+    assert text.count("cron:") == len(lines) == 48
+    minutes = {60 * int(hour) + int(minute) for minute, hour in lines}
+    assert minutes == {7 + 30 * half_hour for half_hour in range(48)}
+    assert "\npermissions: {}\n" in text
 
 
 def test_workflow_actions_are_pinned():

@@ -29,7 +29,7 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 ## Limits built into the code
 
 - Only the bot testing area is allowed. Any other tournament stops with an error.
-- Nothing runs on a schedule.
+- The bot never starts by itself. Until January 31, 2027, [an empty run](.github/workflows/schedule_check.yml) starts every half hour to measure how late GitHub's schedule is. It has no keys and never calls Metaculus.
 - Run logs are public, so they never show forecasts, reasoning or keys.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
 
