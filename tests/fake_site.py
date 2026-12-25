@@ -18,6 +18,9 @@ ME = 777
 TEST_AREA = {"id": 32977, "type": "tournament", "slug": "bot-testing-area"}
 SEASON = {"id": 33121, "type": "tournament", "slug": "fall-futureeval-2026"}
 
+FORECAST, COMMENT = "questions/forecast", "comments/create"
+NOTE = "RED-BOT spending"  # the comments where the bot notes its money, told apart here
+
 
 # ---------------------------------------------------------------- posts
 
@@ -189,9 +192,10 @@ class FakeSite:
         self.page = page  # the most posts that one request can get
         self.comments: list[dict] = []
         self.asked: list[str] = []  # the path of every GET that arrived, in order
-        self.sent: list[tuple[str, dict]] = []  # every POST that arrived, in order
-        self.refuse: dict[str, list[int]] = defaultdict(list)  # next errors, by path
-        self.forgets: str | None = None  # says yes to this path, but keeps nothing
+        # Every POST that arrived, in order. The next ones have a path or NOTE as key.
+        self.sent: list[tuple[str, dict]] = []
+        self.refuse: dict[str, list[int]] = defaultdict(list)  # errors. 0: no error
+        self.forgets: str | None = None  # says yes, but keeps nothing
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(self))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         # It looks 100 times a second if it has to stop, so tests end quickly.
@@ -201,6 +205,12 @@ class FakeSite:
 
     def paths(self) -> list[str]:
         return [path for path, _ in self.sent]
+
+    def notes(self) -> list[dict]:
+        return [c for c in self.comments if c["text"].startswith(NOTE)]
+
+    def explanations(self) -> list[dict]:
+        return [c for c in self.comments if not c["text"].startswith(NOTE)]
 
     def question(self, number: int) -> dict:
         every = [q for p in self.posts.values() for q in questions_in(p)]
@@ -220,11 +230,13 @@ class FakeSite:
                 return 403, {"detail": "Please use your own user ID."}
             private = query.get("is_private") == ["true"]
             here = [c for c in self.comments if str(c["on_post"]) == query["post"][0]]
-            return 200, {"results": [c for c in here if c["is_private"] == private]}
+            return 200, self._cut(
+                [c for c in here if c["is_private"] == private], query
+            )
         return 404, {"detail": "Not found."}
 
     def _cut(self, posts: list[dict], query: dict) -> dict:
-        """One page, newest first. The real site does not count its posts, so it
+        """One page, newest first. The real site does not count what it has, so it
         links to a next page every time, even after the last one."""
         start = int(query.get("offset", ["0"])[0])
         end = start + min(int(query.get("limit", ["20"])[0]), self.page)
@@ -242,26 +254,30 @@ class FakeSite:
         return self.strays or home["slug"] in asked or str(home["id"]) in asked
 
     def post(self, path: str, body) -> tuple[int, dict]:
-        self.sent.append((path, body))
-        if self.refuse[path]:
+        note = path == COMMENT and body["text"].startswith(NOTE)
+        name = NOTE if note else path
+        self.sent.append((name, body))
+        if self.refuse[name] and (status := self.refuse[name].pop(0)):
             # The real site repeats the rejected values in its error messages.
-            return self.refuse[path].pop(0), {"detail": f"refused {json.dumps(body)}"}
-        if path == self.forgets:
+            return status, {"detail": f"refused {json.dumps(body)}"}
+        if name == self.forgets:
             return 201, {}
-        if path == "questions/forecast":
+        if path == FORECAST:
             for sent in body:
                 question = self.question(sent["question"])
                 if reason := rejection(question, sent):
                     return 400, {"detail": reason}
                 store(question, sent)
             return 201, {}
-        if path == "comments/create":
+        if path == COMMENT:
             # A comment shows the latest forecast, except on grouped questions.
             question = self.posts[body["on_post"]].get("question")
             shown = question and question["my_forecasts"]["latest"]
             wanted = body.get("included_forecast")
-            self.comments.append({**body, "included_forecast": wanted and shown})
-            return 201, {"id": len(self.comments)}
+            number = len(self.comments) + 1
+            stored = {**body, "id": number, "included_forecast": wanted and shown}
+            self.comments.append(stored)
+            return 201, {"id": number}
         return 404, {"detail": "Not found."}
 
 

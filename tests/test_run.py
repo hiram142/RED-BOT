@@ -7,11 +7,9 @@ from pathlib import Path
 
 import pytest
 from conftest import typical_posts
-from fake_site import SEASON, TOKEN, group, post
+from fake_site import COMMENT, FORECAST, SEASON, TOKEN, group, post
 
 from red_bot.checks import NOT_A_NUMBER
-
-FORECAST, COMMENT = "questions/forecast", "comments/create"
 
 
 def without(kind: str) -> list[dict]:

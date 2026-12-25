@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from red_bot import analysis, curves, motor, prompts, rules
+from red_bot import analysis, curves, models, motor, prompts, rules
 
 PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
 
@@ -26,6 +26,7 @@ PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
         "its {}, {}, {}, {}, {} and {}% percentiles".format(*prompts.PERCENTILES),
         f"a center at most {prompts.FARTHEST} range widths away",
         f"at most {rules.MOST_TOKENS:,} output tokens, reasoning included",
+        f"At most {rules.MOST_PER_QUESTION} dollars per question, counting all the runs",
         f"no resolution {analysis.WAIT.days} days after the official close",
         f"fewer than {analysis.FEWEST} questions took part",
         f"we resample the questions {analysis.RESAMPLES:,} times with replacement",
@@ -35,6 +36,19 @@ PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
 )
 def test_the_plan_has_the_numbers_of_the_code(words):
     assert words in PLAN
+
+
+def test_the_plan_has_the_reasoning_effort_of_the_models():
+    efforts = [model.options["reasoning"]["effort"] for model in models.load()]
+    assert efforts == ["medium"] * 3
+    assert "| Reasoning effort | Medium for the three models." in PLAN
+
+
+def test_the_readme_has_the_limits_of_money():
+    readme = (Path(__file__).parent.parent / "README.md").read_text("utf-8")
+    assert readme.count(f"at most {rules.MOST_PER_QUESTION} dollars") == 2
+    assert rules.MOST_TRIES == 6
+    assert "At most six runs can try the same question." in readme
 
 
 def test_the_plan_names_the_kinds_of_series_that_use_logarithms():

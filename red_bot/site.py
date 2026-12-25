@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import requests
@@ -12,11 +13,14 @@ from forecasting_tools.data_models.questions import (
     MetaculusQuestion,
     MultipleChoiceQuestion,
 )
+from forecasting_tools.util.misc import retry_with_exponential_backoff
 
 from red_bot.forecasts import Payload
 from red_bot.rules import require_allowed
+from red_bot.spending import is_note
 
 API_URL = "https://www.metaculus.com/api"
+PAGE = 20  # comments in one request. The site gives up to 100
 logger = logging.getLogger(__name__)
 
 
@@ -81,25 +85,42 @@ class Site(MetaculusClient):
             send = self.post_numeric_question_prediction
         send(question.id_of_question, payload)
 
-    def has_my_comment(self, post_id: int) -> bool:
-        """Bot comments start private and become public, so both kinds count."""
-        mine = {"post": post_id, "author": self.account()["id"], "limit": 1}
-        return any(
-            self._read("/comments/", {**mine, "is_private": private})["results"]
-            for private in ("true", "false")
-        )
+    def my_comments(self, post_id: int) -> Iterator[str]:
+        """The text of every comment of the bot on a post.
 
-    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
-        """Whether the forecast that the site keeps for this question is this one."""
+        Bot comments start private and the site makes them public later. So this reads
+        the private ones first, and no comment can change sides without being seen.
+        """
+        mine = {"post": post_id, "author": self.account()["id"], "limit": PAGE}
+        for private in ("true", "false"):
+            seen: set[int] = set()
+            while True:
+                query = {**mine, "is_private": private, "offset": len(seen)}
+                page = self._read("/comments/", query)["results"]
+                new = {c["id"]: c["text"] for c in page if c["id"] not in seen}
+                yield from new.values()
+                seen |= new.keys()
+                if len(page) < PAGE or not new:
+                    break
+
+    def has_my_comment(self, post_id: int) -> bool:
+        """Whether the bot explained a forecast here. Its spending notes do not count."""
+        return any(not is_note(text) for text in self.my_comments(post_id))
+
+    def my_forecast(self, question: MetaculusQuestion) -> list[float | None] | None:
+        """My forecast on a question, as the site has it now."""
         found = self.get_question_by_post_id(
             question.id_of_post, group_question_mode="unpack_subquestions"
         )
-        return any(
-            _same(active_forecast(other), _as_stored(question, payload))
-            for other in (found if isinstance(found, list) else [found])
-            if other.id_of_question == question.id_of_question
-        )
+        every = found if isinstance(found, list) else [found]
+        [this] = [q for q in every if q.id_of_question == question.id_of_question]
+        return active_forecast(this)
 
+    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
+        """Whether the forecast that the site keeps for this question is this one."""
+        return _same(self.my_forecast(question), _as_stored(question, payload))
+
+    @retry_with_exponential_backoff()  # as the library does with its own requests
     def _read(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._sleep_between_requests()
         response = requests.get(

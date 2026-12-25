@@ -36,6 +36,8 @@ from red_bot.analysis import (
 from red_bot.curves import place, smooth_curve, value_at
 from red_bot.motor import TOO_FEW, Kind, Predictive, Rejection
 from red_bot.record import Record, write
+from red_bot.spending import Spending
+from red_bot.spending import write as write_note
 
 SEASON = {
     "id": 33232,
@@ -306,6 +308,23 @@ def test_the_last_comment_with_a_record_counts():
         comment("A note without a record.", created="2027-02-01T11:00:00Z"),
     ]
     assert len(sort_out(file([raw])).compared) == 1
+
+
+def test_the_notes_about_money_change_nothing():
+    raw = entry(1)
+    before, after = (
+        comment(write_note(Spending(5001, "a", dollars, done)), created=created)
+        for dollars, done, created in (
+            (0.75, False, "2027-02-01T09:59:00Z"),
+            (0.21, True, "2027-02-01T12:30:00Z"),  # after the question closed
+        )
+    )
+    after["text_edited_at"] = "2027-02-01T12:31:00Z"
+    expected = sort_out(file([raw])).compared
+    raw["comments"] = [before, *raw["comments"], after]
+    assert sort_out(file([raw])).compared == expected
+    raw["comments"] = [before, after]
+    assert sort_out(file([raw, entry(2)])).left_out == {NO_PAIR: 1}
 
 
 def test_questions_from_before_the_bot_started_are_not_left_out():

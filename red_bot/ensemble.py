@@ -30,9 +30,19 @@ LEAST_OPTION = 0.01
 LONGEST = 120_000  # characters of reasoning in a comment. The site takes 150,000
 
 
-def forecast(question: MetaculusQuestion, models: Sequence[Model]) -> Forecast:
-    prompt = write_prompt(question, datetime.now(UTC).date())
-    budget = Budget(MOST_PER_QUESTION)
+def least(question: MetaculusQuestion, models: Sequence[Model]) -> float:
+    """The dollars that the bot needs to ask at least one model."""
+    prompt = _prompt(question)
+    return min(model.most(prompt) for model in models)
+
+
+def forecast(
+    question: MetaculusQuestion,
+    models: Sequence[Model],
+    dollars: float = MOST_PER_QUESTION,
+) -> Forecast:
+    prompt = _prompt(question)
+    budget = Budget(dollars)
     with ThreadPoolExecutor(len(models)) as pool:
         replies = list(pool.map(lambda model: ask(model, prompt, budget), models))
 
@@ -57,6 +67,10 @@ def forecast(question: MetaculusQuestion, models: Sequence[Model]) -> Forecast:
         payload = _average(question, list(views.values()))
     comment = _comment(models, replies, record)
     return Forecast(payload, comment, notes, cost)
+
+
+def _prompt(question: MetaculusQuestion) -> str:
+    return write_prompt(question, datetime.now(UTC).date())
 
 
 def _average(question: MetaculusQuestion, views: list[View]) -> Payload:
