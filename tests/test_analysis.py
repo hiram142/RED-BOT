@@ -182,8 +182,13 @@ def without_forecast(raw):
     raw["question"]["my_forecasts"] = {"history": [], "latest": None}
 
 
-def withdrawn(raw):
-    raw["question"]["my_forecasts"]["latest"]["end_time"] = 1.8e9
+def withdrawn(raw, hour=11, second=0):  # the question closes at 12
+    when = datetime(2027, 2, 1, hour, second=second, tzinfo=UTC)
+    raw["question"]["my_forecasts"]["latest"]["end_time"] = when.timestamp()
+
+
+def withdrawn_at_the_close(raw):
+    withdrawn(raw, hour=12)
 
 
 def without_series(raw):
@@ -254,6 +259,7 @@ def resolved_too_late(raw):
     [
         (without_forecast, NO_FORECAST),
         (withdrawn, NO_FORECAST),
+        (withdrawn_at_the_close, NO_FORECAST),
         (without_pair, NO_PAIR),
         (without_series, NO_SERIES),
         (rule_failed, f"rule 1: {TOO_FEW}"),
@@ -283,6 +289,12 @@ def test_the_limits_themselves_still_count():
     raw = entry(1)
     raw["question"]["resolution_set_time"] = DEADLINE.isoformat()
     raw["comments"][0]["created_at"] = raw["question"]["actual_close_time"]
+    assert len(sort_out(file([raw])).compared) == 1
+
+
+def test_a_forecast_that_was_going_to_end_after_the_close_counts():
+    raw = entry(1)
+    withdrawn(raw, hour=12, second=1)
     assert len(sort_out(file([raw])).compared) == 1
 
 
