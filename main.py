@@ -61,6 +61,8 @@ def main(
     for result in results:
         mark = "ok  " if result.ok else "FAIL"
         print(f"  {mark}  {result.type:15}  post {result.post_id}  {result.detail}")
+    for note in hidden.own:
+        print(f"  note  {note}")
     for post in hidden.unreadable:
         print(f"  note  could not read post {post}")
     for source, n in sorted(hidden.count.items()):

@@ -42,11 +42,14 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 | `red_bot/forecasts.py` | Makes the forecasts; fixed values for now |
 | `red_bot/curves.py` | Smooth curves for numeric and discrete questions |
 | `red_bot/motor.py` | The statistical motor and its rules; not used by the bot yet |
+| `red_bot/record.py` | The numbers that rebuild a forecast, for the bot's comment; not used by the bot yet |
 | `red_bot/checks.py` | Checks a forecast against the site's rules |
 | `red_bot/site.py` | Talks to Metaculus |
 | `red_bot/runner.py` | Handles one question at a time |
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `tests/` | Tests, including the simulated site |
 | `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
+| `analyze.py` | Does what the plan says, on a file with the season's questions |
+| `red_bot/analysis.py` | The rules and the arithmetic behind `analyze.py` |
 
 MIT license.
