@@ -40,7 +40,7 @@ The log shows the tokens and the cost of each model, never its forecast. To chan
 ## Limits built into the code
 
 - Only the bot testing area is allowed. Any other tournament stops with an error.
-- Nothing runs on a schedule.
+- The bot never starts by itself. Until January 31, 2027, [an empty run](.github/workflows/schedule_check.yml) starts every half hour to measure how late GitHub's schedule is. It has no keys and never calls Metaculus.
 - Run logs are public, so they never show forecasts, reasoning or keys.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
 - The models can spend at most 0.75 dollars on a question, and each one writes at most 9,000 tokens. The worst case is kept aside before each call.

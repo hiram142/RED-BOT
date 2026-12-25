@@ -231,8 +231,10 @@ def _judge(post: dict, deadline: datetime) -> Compared | str:
     question = DataOrganizer.get_question_from_post_json(post)
     asked = post["question"]
     mine = asked.get("my_forecasts") or {}
-    sent = mine.get("latest")
-    if not sent or sent.get("end_time") is not None:  # none, or withdrawn in time
+    sent = mine.get("latest") or {}
+    end = sent.get("end_time")
+    withdrawn = end is not None and end <= _closing(post).timestamp()
+    if not sent or withdrawn:
         return NO_FORECAST
 
     records = [
