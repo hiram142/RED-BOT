@@ -40,6 +40,21 @@ Three cases, decided in advance:
 - **Failed models.** If one or two models fail, the average uses the rest, and the motor still weighs 1/4.
 - **MiniBench.** If the bot enters any round, those questions are reported apart. They do not count in the main result.
 
+## How the bot finds a series
+
+Nobody chooses a series, and no AI model takes part. The code looks for it in the tables of the pages that the question cites in its rules, five at most ([`red_bot/series.py`](red_bot/series.py)). If anything is in doubt, the question has no series.
+
+- **The question** asks for one value, on one day, month, quarter or year. If its title asks for a highest or a lowest value, a change, a difference, or what piles up until a date, there is no series.
+- **The table** has one column of dates, and those dates can only be read in one way. 01/02/2026 can be in January or in February, so a table with only dates like that one does not count.
+- **The column** of numbers is the one whose name has all its words in the title of the question. If there is none, only one column in all the pages can fit, and its name can only have general words, such as "price" or "value".
+- **The subject.** The name of the column, the titles of its table and its page, and its address have more than half of the words of the title of the question, without counting its date or words such as "what" and "will". Some words make it another series, such as "core", "real", "average", "change" or "12-month", unless the question says them too.
+- **The unit.** If the question and the table say one, it is the same. Thousands, millions and billions are in both or in none of them.
+- **The date** of the question fits the calendar of the series: daily, weekly on the same day of the week, monthly, quarterly or yearly.
+- **The last values** are final. Those of the day of the forecast do not count, and neither do those of a month, a quarter or a year that has not ended.
+- **A clear season** means that the question or the table talks about weather, travel, holidays or something else that follows the calendar, or that the changes look like those of one week or one year before (a correlation over 0.5).
+
+The bot does not open some sites, because their terms of use do not allow programs like this one or the team has not read them. The list is in [`red_bot/rules.py`](red_bot/rules.py).
+
 ## The seven rules
 
 The bot reports each series with its dates, values, unit, source and kind, and marks it if it has a clear season. The rules run in this order, and the first one that fails stops the motor.
@@ -108,6 +123,7 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 | Models | Claude Opus 5.6, Gemini 4 Carbon and GPT-6.2 Sol |
 | Answers | One per model and question, of at most 9,000 output tokens, reasoning included |
 | Reasoning effort | Medium for the three models. We will review it with the tokens of the first real test, before freezing |
+| Sources | At most 5 pages per question, the ones that its rules cite. The models get at most 8,000 bytes of their text |
 | Money | At most 0.75 dollars per question, counting all the runs. A model that does not fit in what is left is not asked, and counts as failed |
 | Failed model | It gave no complete answer, or its answer gives no valid curve with a center at most 10 range widths away |
 | Curve of each model | A Student-t with 4 degrees of freedom fitted to its 10, 20, 40, 60, 80 and 90% percentiles, with a scale of at least 0.001 range widths |
