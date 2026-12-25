@@ -30,6 +30,10 @@ ASKED = [
      "According to [the White House](https://www.whitehouse.gov/presidential-actions/) and [Federal Register](https://www.federalregister.gov/presidential-documents/executive-orders).", 0, 40, "orders"),
     ("What will the CSI 300 index close at in 2026?",
      "See [Wikipedia](https://en.wikipedia.org/wiki/CSI_300_Index).", 3000, 6000, None),
+    ("Will Anthropic or Mistral AI sign the European Commission's AI Pact before September 1, 2026?",
+     "This question resolves as **Yes** if Anthropic or Mistral AI appear at the AI Pact [Signatories of the pledges](https://digital-strategy.ec.europa.eu/en/policies/ai-pact#ecl-inpage-Signatories-of-the-AI-Pact) list maintained by the European Commission.", 0, 1, None),
+    ("How many barrels of oil will be in the US Strategic Petroleum Reserve on December 25, 2026?",
+     "According to the [EIA](https://www.eia.gov/dnav/pet/pet_stoc_wstk_dcu_nus_w.htm).", 200000, 500000, "thousand barrels"),
     ("What will the world population be in 2027?",
      "See https://en.wikipedia.org/wiki/World_population", 8e9, 9e9, "people"),
 ]

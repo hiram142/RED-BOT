@@ -145,19 +145,22 @@ def _plain(text: str) -> set[str]:
 def _series(question: NumericQuestion, title: str, column: _Column) -> Series:
     text = f"{title} {question.unit_of_measure or ''} {column.name}"
     fits = (kind for kind, sign in KINDS if re.search(sign, text, re.IGNORECASE))
-    kind = next(fits, Kind.OTHER)
-    unit = re.search(r"\(([^()]+)\)|([%$€£])", column.name)
     return Series(
         dates=column.dates,
         values=column.values,
-        unit=question.unit_of_measure
-        or (unit and (unit[1] or unit[2]))
-        or ("points" if kind is Kind.INDEX else ""),
+        unit=question.unit_of_measure or _unit(column.name, title),
         source=f"{column.url} {column.name}".strip(),
-        kind=kind,
+        kind=next(fits, Kind.OTHER),
         seasonal=bool(SEASONAL.search(f"{title} {column.name} {column.about}"))
         or _repeats(column),
     )
+
+
+def _unit(name: str, title: str) -> str:
+    """The unit of a column, such as "Price (USD)", if the question does not say it."""
+    if said := re.search(r"\(([^()]+)\)|[%$€£]", name):
+        return said[1] or said[0]
+    return "points" if re.search(r"\bindex\b", title, re.IGNORECASE) else ""
 
 
 def _repeats(column: _Column) -> bool:
@@ -256,12 +259,12 @@ def _date(match: re.Match) -> date | None:
 def _target(column: _Column, asked: dict[Period, set[date]]) -> date | None:
     """The date of the answer, on the calendar of a column."""
     named = {period for period, dates in asked.items() if dates}
-    period, gap, last = column.period, column.gap(), column.dates[-1]
+    recent = column.dates[-VALUES:]
+    period, gap, last = column.period, column.gap(), recent[-1]
     month_ends = False
     if period is Period.DAY and 28 <= gap <= 31:
         # One value per month. On the first or the last day, it is the value of that
-        # month. On any other day, it can be the date when an older one was published.
-        recent = column.dates[-VALUES:]
+        # month. On another day, it can be when an older one was published.
         month_ends = all(day == _end(Period.MONTH, day) for day in recent)
         if not month_ends and any(day.day > 1 for day in recent):
             return None
@@ -272,8 +275,16 @@ def _target(column: _Column, asked: dict[Period, set[date]]) -> date | None:
     if len(asked.get(period, ())) != 1 or not named <= {period, Period.DAY}:
         return None
     (target,) = asked[period]
-    if period is Period.DAY and gap > 1 and target.weekday() != last.weekday():
-        return None  # which week is it?
+    # A weekly series only has values on one day of the week, and a series by month can
+    # have one value every three.
+    if period is Period.DAY:
+        fits = gap <= 1 or target.weekday() == last.weekday()
+    else:
+        *known, asked_for = (12 * day.year + day.month for day in (*recent, target))
+        between = median(b - a for a, b in pairwise(known))
+        fits = between and (asked_for - known[-1]) % between == 0
+    if not fits:
+        return None
     return _end(period, target) if month_ends else target
 
 

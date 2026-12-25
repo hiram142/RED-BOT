@@ -18,8 +18,8 @@ import forecasting_tools
 from forecasting_tools.data_models.data_organizer import DataOrganizer
 from forecasting_tools.data_models.questions import MetaculusQuestion, NumericQuestion
 
-from red_bot.research import MOST_PAGES, Study, links, study
-from red_bot.web import Unread, Web
+from red_bot.research import study
+from red_bot.web import Web
 
 FILE = "agents_and_tools/question_generators/q3_q4_quarterly_questions.json"
 WARNING = (
@@ -33,8 +33,8 @@ def closed_questions() -> list[MetaculusQuestion]:
     return DataOrganizer.load_questions_from_file_path(str(file))
 
 
-def main(web: Web | None = None) -> int:
-    web = web or Web()
+def main() -> int:
+    web = Web()
     pages, texts, series = Counter(), 0, Counter()
     questions = closed_questions()
     for question in questions:
@@ -42,10 +42,9 @@ def main(web: Web | None = None) -> int:
         found = study(question, web, question.open_time.date())
         texts += bool(found.text)
         print(f"\n{question.id_of_post}  {question.question_text[:100]}")
-        for link in links(question)[:MOST_PAGES]:
-            result = _result(web, link)
+        for address, result in found.pages:
             pages[result] += 1
-            print(f"    {link[:100]}\n        {result}")
+            print(f"    {address[:100]}\n        {result}")
         if isinstance(question, NumericQuestion):
             series[found.notes[-1]] += 1
         for note in found.notes[1:]:
@@ -64,15 +63,6 @@ def main(web: Web | None = None) -> int:
     if file := os.environ.get("GITHUB_STEP_SUMMARY"):
         Path(file).write_text(summary + "\n")
     return 0 if texts else 1
-
-
-def _result(web: Web, link: str) -> str:
-    """What happened with a page. The bot already asked for it, so it does not ask again."""
-    try:
-        web.read(link)
-    except Unread as reason:
-        return str(reason)
-    return "read"
 
 
 if __name__ == "__main__":

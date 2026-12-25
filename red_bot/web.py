@@ -94,8 +94,7 @@ class _Answer:
 class Web:
     """One run's view of the web. It asks for each page only once."""
 
-    def __init__(self, pause: float = PAUSE):
-        self._pause = pause
+    def __init__(self):
         self._pages: dict[str, Page | Unread] = {}
         self._robots: dict[str, Robots | Unread] = {}
         self._last: dict[str, float] = {}  # when each site had its last request
@@ -145,7 +144,7 @@ class Web:
         """One request. It never follows a redirect, so each step is checked."""
         host = _check(url)
         since = time.monotonic() - self._last.get(host, float("-inf"))
-        time.sleep(max(0.0, self._pause - since))
+        time.sleep(max(0.0, PAUSE - since))
         try:
             response = self._client.request(
                 "GET",

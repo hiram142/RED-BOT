@@ -39,6 +39,7 @@ PIECE = 500  # characters of a page that go together
 MOST_ROWS, WIDEST_ROW, LONGEST_TABLE = 12, 12, 1_500  # rows, cells and characters
 WORTH = 0.25  # the least score of a piece, against the best one of its page
 
+READ = "read"
 EMPTY = "it is almost empty without a browser"
 NO_TIME = "there was no time left"
 BROKEN = "the bot could not understand it"
@@ -47,7 +48,7 @@ BROKEN = "the bot could not understand it"
 @dataclass(frozen=True)
 class Study:
     text: str = ""  # for the models
-    pages: tuple[str, ...] = ()  # the addresses that the bot read
+    pages: tuple[tuple[str, str], ...] = ()  # each address, and READ or why it was not
     notes: tuple[str, ...] = ()  # lines for the run's log, which is public
     # What the motor says. None if there is no series.
     motor: Predictive | Rejection | None = None
@@ -76,28 +77,30 @@ def reader(web: Web) -> Callable[[MetaculusQuestion], Study]:
 
 
 def study(question: MetaculusQuestion, web: Web, today: date) -> Study:
-    cited = links(question)[:MOST_PAGES]
-    opened, problems = _open(cited, web)
-    note = f"sources: {len(cited) - len(problems)} of {len(cited)} read"
-    if problems:
-        note += f" ({'; '.join(dict.fromkeys(problems))})"
-    found = Study(notes=(note,))
+    found = Study()
     try:
-        found = replace(
-            found, text=_text(opened, question), pages=tuple(p.cited for p in opened)
-        )
+        opened, results = _open(links(question)[:MOST_PAGES], web)
+        found = Study(pages=tuple(results.items()), notes=(_summary(results),))
+        found = replace(found, text=_text(opened, question))
         if isinstance(question, NumericQuestion):
             found = _add_series(found, question, opened, today)
     except Exception as error:  # the models can still answer
-        found = replace(found, notes=(note, f"sources: {BROKEN}, {describe(error)}"))
+        note = f"sources: {BROKEN}, {describe(error)}"
+        found = replace(found, notes=(*found.notes, note))
     return found
 
 
-def _open(cited: list[str], web: Web) -> tuple[list[_Opened], list[str]]:
-    """The pages that the bot could read, and why it could not read the others."""
+def _summary(results: dict[str, str]) -> str:
+    problems = [result for result in results.values() if result != READ]
+    why = f" ({'; '.join(dict.fromkeys(problems))})" if problems else ""
+    return f"sources: {len(results) - len(problems)} of {len(results)} read{why}"
+
+
+def _open(cited: list[str], web: Web) -> tuple[list[_Opened], dict[str, str]]:
+    """The pages that the bot could read, and what happened with each address."""
     start = time.monotonic()
     opened: dict[str, _Opened] = {}
-    problems = []
+    results = {}
     for link in cited:
         try:
             if time.monotonic() - start > MOST_SECONDS:
@@ -109,11 +112,12 @@ def _open(cited: list[str], web: Web) -> tuple[list[_Opened], list[str]]:
                 raise Unread(EMPTY)
             # Two addresses can lead to the same page.
             opened.setdefault(page.url, _Opened(link, page.url, document))
+            results[link] = READ
         except Unread as reason:
-            problems.append(str(reason))
+            results[link] = str(reason)
         except Exception as error:
-            problems.append(f"{BROKEN}, {describe(error)}")
-    return list(opened.values()), problems
+            results[link] = f"{BROKEN}, {describe(error)}"
+    return list(opened.values()), results
 
 
 def _add_series(
@@ -146,12 +150,16 @@ def links(question: MetaculusQuestion) -> list[str]:
     """The web addresses in the rules of a question, in the order they appear."""
     texts = [question.resolution_criteria, question.fine_print]
     found = [link for text in texts for link in _links(text or "")]
-    return [
-        link
-        for link in dict.fromkeys(found)
-        if len(link) <= LONGEST_LINK
-        and not f".{urlsplit(link).hostname or OWN}".endswith(f".{OWN}")
-    ]
+    return [link for link in dict.fromkeys(found) if _is_source(link)]
+
+
+def _is_source(link: str) -> bool:
+    try:
+        host = urlsplit(link).hostname
+    except ValueError:  # it is not an address
+        return False
+    own = f".{host}".endswith(f".{OWN}")
+    return bool(host) and not own and len(link) <= LONGEST_LINK
 
 
 def _links(text: str) -> list[str]:
@@ -197,7 +205,7 @@ def _text(opened: list[_Opened], question: MetaculusQuestion) -> str:
 
 
 def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
-    """The start of a page and its best parts, in their order, in at most some bytes."""
+    """The title of a page and its best parts, in their order, in some bytes at most."""
     title = words(f"{question.question_text} {question.group_question_option or ''}")
     rules = words(f"{question.resolution_criteria} {question.fine_print}") | title
     pieces = _pieces(document, rules)
@@ -212,7 +220,7 @@ def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
     good = [p for p in order if scores[p] >= WORTH * scores[order[0]] > 0]
     quotes = [re.sub("^", "> ", piece, flags=re.MULTILINE) for piece in pieces]
     chosen: list[int] = []
-    for place in dict.fromkeys([0, *good] if pieces else []):
+    for place in dict.fromkeys([0, *good]):
         size = len(quotes[place].encode()) + len("\n> [...]\n")
         if size <= most:
             chosen.append(place)
@@ -226,9 +234,10 @@ def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
 
 
 def _pieces(document: Document, wanted: set[str]) -> list[str]:
-    """A page in pieces of a few lines. Each table is one, with its best rows."""
-    pieces = [document.title] if document.title else []
-    fits = bool(pieces)  # whether the last piece can take more lines
+    """A page in pieces of a few lines. The first one is its title, and each table is
+    another one, with its best rows."""
+    pieces = [document.title or "(It has no title.)"]
+    fits = False  # whether the last piece can take more lines
     for block in document.blocks:
         if isinstance(block, Table):
             pieces.append(_rows(block, wanted))

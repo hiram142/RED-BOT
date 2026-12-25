@@ -221,9 +221,11 @@ def _from_html(text: str) -> Document:
 
 
 def _hidden(attrs: dict[str, str | None]) -> bool:
+    """Whether people do not see an element, or it is only a menu."""
     style = re.sub(r"\s", "", attrs.get("style") or "").lower()
     return (
         "hidden" in attrs
+        or attrs.get("role") in ("navigation", "menu", "menubar", "search")
         or attrs.get("aria-hidden") == "true"
         or "display:none" in style
         or "visibility:hidden" in style
@@ -363,5 +365,8 @@ def _holds(value) -> bool:
 
 
 def _table(rows: list[tuple], name: str) -> Table:
-    cells = [tuple("" if c is None else str(c) for c in row) for row in rows]
+    cells = [
+        tuple("" if c is None else " ".join(str(c).split()) for c in row)
+        for row in rows
+    ]
     return Table(tuple(cells[: MOST_CELLS // len(rows[0])]), name, header=1)

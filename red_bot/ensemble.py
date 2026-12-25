@@ -22,7 +22,7 @@ from red_bot.models import Budget, Model, Reply, ask
 from red_bot.motor import Predictive
 from red_bot.prompts import Unusable, View, read_answer, write_prompt
 from red_bot.record import Record, code_version, write
-from red_bot.research import Study
+from red_bot.research import READ, Study
 from red_bot.rules import MOST_PER_QUESTION
 
 # The least probability of an outcome, so that one bad misreading cannot cost too much.
@@ -36,7 +36,7 @@ MOTOR = (
     "One quarter of it comes from a statistical curve, made from the past values of the "
     "public series that the last line names."
 )
-READ = "Before it asked them, the bot read these pages, which the question cites:\n"
+SOURCES = "Before it asked them, the bot read these pages, which the question cites:\n"
 
 Reader = Callable[[MetaculusQuestion], Study]
 
@@ -120,8 +120,8 @@ def _comment(
     parts = [f"This forecast is the average of {used} of {len(models)} AI models."]
     if isinstance(found.motor, Predictive):
         parts.append(MOTOR)
-    if found.pages:
-        parts.append(READ + "".join(f"\n- <{address}>" for address in found.pages))
+    if pages := [address for address, result in found.pages if result == READ]:
+        parts.append(SOURCES + "".join(f"\n- <{address}>" for address in pages))
     for model, reply in zip(models, replies, strict=True):
         said = reply.text.strip()[-room:]
         if reply.problem is not None:

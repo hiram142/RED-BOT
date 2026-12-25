@@ -140,12 +140,14 @@ def _set_aside(
     left = round(MOST_PER_QUESTION - sum(earlier.values()), 6)
     if len(earlier) >= MOST_TRIES:
         raise Refused(TRIED)
-    # To know the least, the bot reads the sources of the question, which takes time.
-    if left <= 0 or left < least(question):
+    if left <= 0:
         raise Refused(NOT_ENOUGH)
     # The list of questions may be old, and another run may have finished since then.
     if earlier and not repeat and site.my_forecast(question) is not None:
         raise Refused(TAKEN)
+    # To know the least, the bot reads the sources of the question, so this goes last.
+    if left < least(question):
+        raise Refused(NOT_ENOUGH)
 
     mine = Spending(number, run=uuid4().hex[:8], dollars=left, done=False)
     try:
