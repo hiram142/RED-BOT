@@ -15,11 +15,11 @@ For each question that takes part, the bot records two forecasts at the same mom
 | Without the motor | The average of the models' curves | No, only recorded |
 | With the motor | 3/4 of that average and 1/4 of the motor's curve | Yes |
 
-Both go in the bot's comment on the question, as the numbers that rebuild the two curves. Metaculus dates each comment and makes it public after the question closes, so anyone can check that both forecasts came before the outcome.
+Both go in the bot's comment on the question, in one line with the numbers that rebuild the two curves ([`red_bot/record.py`](red_bot/record.py)). Metaculus dates each comment and makes it public after the question closes, so anyone can check that both forecasts came before the outcome.
 
 ## Which questions take part
 
-The comparison uses the [Spring 2027 FutureEval tournament](https://www.metaculus.com/tournament/spring-futureeval-2027/), from the first question that the bot forecasts after the plan is frozen. A question takes part if all of this is true before the forecast is sent:
+The comparison uses the [Spring 2027 FutureEval tournament](https://www.metaculus.com/tournament/spring-futureeval-2027/), from the first question that the bot forecasts after the plan is frozen. Questions that closed before that forecast do not count. A question takes part if all of this is true before the forecast is sent:
 
 1. It is numeric or discrete.
 2. The bot found a public series of past values for it, and the series passes the seven rules below.
@@ -27,9 +27,10 @@ The comparison uses the [Spring 2027 FutureEval tournament](https://www.metaculu
 
 After that, a question is left out only for one of these reasons:
 
-- The site did not confirm the forecast or the comment.
-- It was annulled, or it resolved as ambiguous.
-- It had no resolution 30 days after the last question of the tournament closed.
+- The bot has no forecast that counts: it sent none, or it was withdrawn before the question closed.
+- The bot's comment does not prove the two forecasts: it does not have them, as when it was lost and repaired later; it was edited; it came after the question closed; or its numbers do not rebuild the forecast that was sent.
+- It was annulled, it resolved as ambiguous, or it resolved beyond a closed limit of the range, where no forecast can have any probability.
+- It had no resolution 30 days after the official close of the tournament.
 
 The report will say how many numeric and discrete questions were left out, by rule and by reason.
 
@@ -62,7 +63,15 @@ The rules leave some details open. The code settles them like this:
 
 ## The measure
 
-For each question, *d* = ln(probability with the motor) − ln(probability without it). The probability is what each forecast gave to the outcome: the bucket where Metaculus places it, or the whole interval, if the question resolves to one. One unit of *d* is a nat. It is worth 50 points of peer score on that question, whatever the other bots do.
+For each question, *d* = ln(probability with the motor) − ln(probability without it). The probability is what each forecast gave to the outcome. One unit of *d* is a nat. It is worth 50 points of peer score on that question, whatever the other bots do.
+
+We take the probability as Metaculus does to score. It divides the range into equal buckets on the question's own scale, linear or logarithmic: 200 in a numeric question, and one per possible value in a discrete one. There is one more bucket below the range and another above it.
+
+- An outcome inside the range counts in the bucket that holds it. The edge between two buckets belongs to the lower one, and the lowest value of the range to the first one.
+- An outcome beyond the range counts in the bucket of that side.
+- If the question resolves to an interval, each bucket counts in proportion to its part inside the interval.
+
+The script checks itself against the site. For each question that takes part, it must get the same spot baseline score that Metaculus publishes for the forecast that was sent. If one is different, it stops without showing any result, until we explain the difference at the end of this plan.
 
 The main result is the average of *d*, with the same weight for every question, and its 90% interval. To get the interval, we resample the questions 10,000 times with replacement (NumPy's `default_rng(2027)`) and take percentiles 5 and 95 of the averages.
 
@@ -70,11 +79,13 @@ The main result is the average of *d*, with the same weight for every question, 
 |---|---|
 | All above zero | The motor helped |
 | All below zero | The motor hurt |
-| Contains zero | This season cannot tell |
+| Contains zero, or fewer than 30 questions took part | This season cannot tell |
+
+The minimum is there because the interval is too narrow with few questions. In the 2025 data described below, with 10 questions and no real difference, it would leave zero out in 18 of every 100 seasons.
 
 ## One look
 
-The comparison is computed once, when every question that takes part has been resolved or left out. Until then nobody computes *d*, and the motor's weight does not change.
+The comparison is computed once, when every question that takes part has been resolved or left out. Until then nobody computes *d*, and the motor's weight does not change. The script refuses to run before the official close of the tournament. It also refuses while a question that takes part has no resolution, until the 30 days are over.
 
 ## What one season can show
 
@@ -86,9 +97,9 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 
 ## Also reported, without conclusions
 
-- The same interval, resampling whole series instead of single questions, because questions about the same series are not independent.
+- The same interval, resampling whole series instead of single questions, because questions about the same series are not independent. The bot names each series when it forecasts, from its source and its unit, and writes the name in the comment.
 - The average of *d* by kind of series, by number of steps, and without the questions where a model failed.
-- How often the outcome fell inside the 50% and 90% intervals of each curve: the motor, the average without it, and the average with it.
+- How often the outcome fell inside the 50% and 90% intervals of each curve: the motor, the average without it, and the average with it. An outcome counts at the middle of the probability that the curve gave to it.
 
 ## Settings to freeze
 
@@ -101,7 +112,7 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 | Curve of each model | A Student-t with 4 degrees of freedom fitted to its percentiles, with a scale of at least 0.001 range widths |
 | Weights | The same for every model, and 1/4 for the motor |
 
-The frozen version will have its own tag in this repository, together with the script that computes the result.
+The script that computes the result is [`analyze.py`](analyze.py). The frozen version of the plan and of the script will have its own tag in this repository.
 
 ## Changes after freezing
 
