@@ -15,7 +15,7 @@ For each question that takes part, the bot records two forecasts at the same mom
 | Without the motor | The average of the models' curves | No, only recorded |
 | With the motor | 3/4 of that average and 1/4 of the motor's curve | Yes |
 
-Both go in the bot's comment on the question, in one line with the numbers that rebuild the two curves ([`red_bot/record.py`](red_bot/record.py)). Metaculus dates each comment and makes it public after the question closes, so anyone can check that both forecasts came before the outcome.
+Both go in the bot's comment on the question, in one line with the numbers that rebuild the two curves ([`red_bot/record.py`](red_bot/record.py)). Metaculus dates each comment and makes it public after the question closes, so anyone can check that both forecasts came before the outcome. The bot also leaves short notes about what each question cost. They have no forecast, and the comparison does not use them.
 
 ## Which questions take part
 
@@ -107,7 +107,8 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 |---|---|
 | Models | Claude Opus 5.6, Gemini 4 Carbon and GPT-6.2 Sol |
 | Answers | One per model and question, of at most 9,000 output tokens, reasoning included |
-| Reasoning effort | Medium for Claude Opus 5.6; not decided for the other two |
+| Reasoning effort | Medium for the three models. We will review it with the tokens of the first real test, before freezing |
+| Money | At most 0.75 dollars per question, counting all the runs. A model that does not fit in what is left is not asked, and counts as failed |
 | Failed model | It gave no complete answer, or its answer gives no valid curve with a center at most 10 range widths away |
 | Curve of each model | A Student-t with 4 degrees of freedom fitted to its 10, 20, 40, 60, 80 and 90% percentiles, with a scale of at least 0.001 range widths |
 | Weights | The same for every model, and 1/4 for the motor |

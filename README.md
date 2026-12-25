@@ -24,7 +24,7 @@ uv run python main.py             # sends nothing
 uv run python main.py --publish
 ```
 
-Options: `--per-type 2` takes two questions of each type, and `--repeat` forecasts again what is already done.
+Options: `--per-type 2` takes two questions of each type, and `--repeat` forecasts again what is already done. In a tournament nobody may run the bot again on a question, so `--repeat` is only for the testing area.
 
 ## Ask the AI models
 
@@ -37,13 +37,16 @@ uv run python main.py --models --publish
 
 The log shows the tokens and the cost of each model, never its forecast. To change a model or a provider, edit `models.toml`, or make another file and use `--models other.toml`.
 
+A question can cost at most 0.75 dollars, counting every run that publishes. Before it asks the models, the bot notes in a private comment on the question that it can spend all the money left. When it finishes, it notes what the question really cost. If a run is cut in the middle, only the first note exists, and all of that money counts as spent. At most six runs can try the same question. A run without `--publish` leaves no notes, so its cost does not count there.
+
 ## Limits built into the code
 
 - Only the bot testing area is allowed. Any other tournament stops with an error.
 - The bot never starts by itself. Until January 31, 2027, [an empty run](.github/workflows/schedule_check.yml) starts every half hour to measure how late GitHub's schedule is. It has no keys and never calls Metaculus.
 - Run logs are public, so they never show forecasts, reasoning or keys.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
-- The models can spend at most 0.75 dollars on a question, and each one writes at most 9,000 tokens. The worst case is kept aside before each call.
+- The models can spend at most 0.75 dollars on a question in all the runs that publish, and each one writes at most 9,000 tokens. The worst case is kept aside before each call.
+- If the site does not store the note about the money, no model is asked. If another run is working on the question, this one leaves it alone.
 - An answer that was cut, or that does not follow the format, is not used. The average uses the other models, and the log says why.
 
 ## Files
@@ -57,6 +60,7 @@ The log shows the tokens and the cost of each model, never its forecast. To chan
 | `red_bot/ensemble.py` | Asks the models about a question and averages their answers |
 | `red_bot/prompts.py` | What the bot asks, and how it reads an answer |
 | `red_bot/models.py` | One call to one model, its cost and its errors |
+| `red_bot/spending.py` | The notes that say what each run spent on a question |
 | `red_bot/curves.py` | Smooth curves for numeric and discrete questions |
 | `red_bot/motor.py` | The statistical motor and its rules; not used by the bot yet |
 | `red_bot/record.py` | The numbers that rebuild a forecast, for the bot's comment |
