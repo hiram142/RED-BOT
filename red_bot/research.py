@@ -39,6 +39,11 @@ PIECE = 500  # characters of a page that go together
 MOST_ROWS, WIDEST_ROW, LONGEST_TABLE = 12, 12, 1_500  # rows, cells and characters
 WORTH = 0.25  # the least score of a piece, against the best one of its page
 
+DATES = frozenset(
+    "january february march april may june july august september october november "
+    "december monday tuesday wednesday thursday friday saturday sunday".split()
+)
+
 READ = "read"
 EMPTY = "it is almost empty without a browser"
 NO_TIME = "there was no time left"
@@ -196,17 +201,39 @@ def _text(opened: list[_Opened], question: MetaculusQuestion) -> str:
     """
     parts, left = [], MOST_TEXT
     for place, page in enumerate(opened):
-        heading = f"Page: {page.cited}\n\n"
-        room = left // (len(opened) - place) - len(heading.encode()) - 2
+        heading = f"Page: {page.cited}\n"
+        if absent := missing(page.document, question):
+            heading += f"What we could read of it never says: {', '.join(absent)}\n"
+        room = left // (len(opened) - place) - len(heading.encode()) - 3
         if chosen := excerpt(page.document, question, room):
-            parts.append(heading + chosen)
+            parts.append(f"{heading}\n{chosen}")
             left -= len(parts[-1].encode()) + 2
     return "\n\n".join(parts)
 
 
+def missing(document: Document, question: MetaculusQuestion) -> list[str]:
+    """The names in the title of a question that a page never says. If the question is
+    whether someone will join a list, this is the answer until now."""
+    # The first word has a capital letter for another reason.
+    names = re.findall(r"\b[A-Z][\w&-]*\w", _title(question)[1:])
+    texts = [document.title]
+    for block in document.blocks:
+        texts += [block] if isinstance(block, str) else map(" ".join, block.rows)
+    said = " ".join(texts).lower()
+    return [
+        name
+        for name in dict.fromkeys(names)
+        if name.lower() not in said and name.lower() not in DATES
+    ]
+
+
+def _title(question: MetaculusQuestion) -> str:
+    return f"{question.question_text} {question.group_question_option or ''}"
+
+
 def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
     """The title of a page and its best parts, in their order, in some bytes at most."""
-    title = words(f"{question.question_text} {question.group_question_option or ''}")
+    title = words(_title(question))
     rules = words(f"{question.resolution_criteria} {question.fine_print}") | title
     pieces = _pieces(document, rules)
     found = [words(piece) & rules for piece in pieces]
@@ -220,7 +247,10 @@ def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
     good = [p for p in order if scores[p] >= WORTH * scores[order[0]] > 0]
     quotes = [re.sub("^", "> ", piece, flags=re.MULTILINE) for piece in pieces]
     chosen: list[int] = []
-    for place in dict.fromkeys([0, *good]):
+    after = [place + 1 for place in good]  # such as the list that follows a heading
+    for place in dict.fromkeys([0, *good, *after]):
+        if place == len(quotes):
+            continue
         size = len(quotes[place].encode()) + len("\n> [...]\n")
         if size <= most:
             chosen.append(place)

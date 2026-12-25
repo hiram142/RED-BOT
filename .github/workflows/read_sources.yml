@@ -21,4 +21,3 @@ jobs:
       - run: uv sync --locked --no-dev
       - run: uv run --no-sync python read_sources.py
       - run: uv run --no-sync python trial_texts.py
-      - run: uv run --no-sync python trial_official.py
