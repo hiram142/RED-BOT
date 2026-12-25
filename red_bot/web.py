@@ -292,12 +292,15 @@ def _decode(body: bytes, charset: str | None) -> str:
 # All the public IPv6 addresses are in here today. Outside of it, some are private, and
 # others carry an older address inside, which can be private too.
 IPV6 = ipaddress.ip_network("2000::/3")
+# It looks public, but in Azure, where some of GitHub's machines are, it leads to the
+# service that controls the machine itself.
+AZURE = ipaddress.ip_address("168.63.129.16")
 
 
 def is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address)
     known = ip.version == 4 or ip in IPV6
-    return known and ip.is_global and not ip.is_multicast
+    return known and ip.is_global and not ip.is_multicast and ip != AZURE
 
 
 def _connect(host: str, port: int, timeout: float) -> socket.socket:
