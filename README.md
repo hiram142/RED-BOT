@@ -49,5 +49,7 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `tests/` | Tests, including the simulated site |
 | `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
+| `analyze.py` | Does what the plan says, on a file with the season's questions |
+| `red_bot/analysis.py` | The rules and the arithmetic behind `analyze.py` |
 
 MIT license.
