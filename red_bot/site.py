@@ -1,9 +1,11 @@
 """Everything RED-BOT says to Metaculus goes through this class."""
 
+import asyncio
+import time
 from typing import Any
 
 import requests
-from forecasting_tools import MetaculusClient
+from forecasting_tools import ApiFilter, MetaculusClient
 from forecasting_tools.data_models.questions import (
     BinaryQuestion,
     MetaculusQuestion,
@@ -36,8 +38,35 @@ class Site(MetaculusClient):
         return self._account
 
     def open_questions(self, tournament: str) -> list[MetaculusQuestion]:
+        """Every open question. On its own, the library stops after 100 posts.
+
+        The site never says which page is the last one, so this asks until a page
+        brings nothing new. Each page starts after the posts already found, so a
+        post that could not be read makes two pages overlap and leaves no gap.
+        """
         require_allowed(tournament)
-        return self.get_all_open_questions_from_tournament(tournament)
+        found: dict[int, MetaculusQuestion] = {}
+        while True:
+            posts = {question.id_of_post for question in found.values()}
+            try:
+                page = self._open_page(tournament, start=len(posts))
+            except requests.RequestException:
+                if found:  # better to go on with these than to lose the whole run
+                    return list(found.values())
+                raise
+            new = {q.id_of_question: q for q in page if q.id_of_question not in found}
+            if not new:
+                return list(found.values())
+            found |= new
+
+    def _open_page(self, tournament: str, start: int) -> list[MetaculusQuestion]:
+        wanted = ApiFilter(
+            allowed_tournaments=[tournament],
+            allowed_statuses=["open"],
+            group_question_mode="unpack_subquestions",
+            other_url_parameters={"offset": start},
+        )
+        return asyncio.run(self.get_questions_matching_filter(wanted))
 
     def send_forecast(self, question: MetaculusQuestion, payload: Payload) -> None:
         if isinstance(question, BinaryQuestion):
@@ -56,17 +85,23 @@ class Site(MetaculusClient):
             for private in ("true", "false")
         )
 
-    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
-        """Reads the question again and compares what the site stored."""
+    def has_my_forecast(
+        self, question: MetaculusQuestion, payload: Payload, read_again: bool = True
+    ) -> bool:
+        """Whether the forecast that the site keeps for this question is this one.
+
+        With read_again=False, it looks at what the list of questions already said.
+        """
+        if not read_again:
+            return _same(_active_forecast(question), _as_stored(question, payload))
         found = self.get_question_by_post_id(
             question.id_of_post, group_question_mode="unpack_subquestions"
         )
-        for other in found if isinstance(found, list) else [found]:
-            if other.id_of_question == question.id_of_question:
-                mine = other.api_json["question"].get("my_forecasts") or {}
-                stored = (mine.get("latest") or {}).get("forecast_values")
-                return _same(stored, _as_stored(question, payload))
-        return False
+        return any(
+            _same(_active_forecast(other), _as_stored(question, payload))
+            for other in (found if isinstance(found, list) else [found])
+            if other.id_of_question == question.id_of_question
+        )
 
     def _read(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._sleep_between_requests()
@@ -78,6 +113,19 @@ class Site(MetaculusClient):
         )
         response.raise_for_status()
         return response.json()
+
+
+def _active_forecast(question: MetaculusQuestion) -> list[float | None] | None:
+    """My forecast, as the site returned it with the question.
+
+    None if there is none, or if it ended: a withdrawn forecast stays in the
+    history, but it no longer scores.
+    """
+    mine = question.api_json["question"].get("my_forecasts") or {}
+    latest = mine.get("latest") or {}
+    end = latest.get("end_time")
+    ended = end is not None and end <= time.time()
+    return None if ended else latest.get("forecast_values")
 
 
 def _as_stored(question: MetaculusQuestion, payload: Payload) -> list[float]:

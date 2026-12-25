@@ -11,7 +11,7 @@ A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futur
 3. In **Actions → Bot testing area**, press **Run workflow**. It reads and checks everything but sends nothing.
 4. Run it again with **Send the fixed forecasts** ticked to publish.
 
-The last line of the run says how many question types worked. A second run skips what is already done.
+The last line of the run says how many question types worked. A second run skips what is already done. If only the comment failed, it sends only the comment.
 
 ## Run it on a computer
 
@@ -47,5 +47,6 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 | `red_bot/runner.py` | Handles one question at a time |
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `tests/` | Tests, including the simulated site |
+| `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
 
 MIT license.

@@ -54,15 +54,16 @@ def handle(
         if not publish:
             return Result(kind, post, True, "ready, not sent")
 
-        # Done means forecast and comment: a prize needs both. If the comment
-        # failed last time, the question is forecast again from the start.
+        # Done means forecast and comment: a prize needs both. Only what is missing
+        # is sent, so a lost comment does not cost a second forecast.
         step = "looking for earlier work"
-        if not repeat and question.already_forecasted and site.has_my_comment(post):
+        kept = not repeat and site.has_my_forecast(question, payload, read_again=False)
+        if kept and site.has_my_comment(post):
             return Result(kind, post, True, "already done")
 
-        # The forecast goes first, so that the comment can show it.
-        step = "sending the forecast"
-        site.send_forecast(question, payload)
+        if not kept:  # the forecast goes first, so that the comment can show it
+            step = "sending the forecast"
+            site.send_forecast(question, payload)
         step = "sending the comment"
         site.post_question_comment(post, COMMENT.format(type=kind.replace("_", " ")))
 
@@ -71,7 +72,8 @@ def handle(
             return Result(kind, post, False, "the site did not store the forecast")
         if not site.has_my_comment(post):
             return Result(kind, post, False, "the site did not store the comment")
-        return Result(kind, post, True, "published and confirmed")
+        done = "comment repaired" if kept else "published"
+        return Result(kind, post, True, f"{done} and confirmed")
     except Exception as error:  # isolates the question; the text stays private
         return Result(kind, post, False, f"failed while {step}: {describe(error)}")
 

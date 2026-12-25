@@ -37,9 +37,12 @@ def test_a_second_run_repeats_nothing(start, capsys):
     site, bot = start()
     bot("--publish")
     site.sent.clear()
+    site.asked.clear()
     assert bot("--publish") == 0
     assert site.sent == []
     assert capsys.readouterr().out.count("already done") == 4
+    # The list already shows the forecasts, so no question is read on its own.
+    assert set(site.asked) == {"users/me", "posts", "comments"}
 
 
 def test_repeat_forecasts_again(start):
@@ -72,7 +75,16 @@ def test_questions_inside_a_group(start):
     assert len(site.question(5012)["my_forecasts"]["history"]) == 1
 
 
-def test_a_lost_comment_is_repaired_by_the_next_run(start):
+def test_another_question_of_the_group_does_not_confirm_a_forecast(start, capsys):
+    grouped = group(9, post(11, "binary"), post(12, "binary"))
+    site, bot = start([grouped, *without("binary")])
+    bot("--publish")
+    site.forgets = FORECAST
+    assert bot("--publish", "--per-type", "2") == 1
+    assert "the site did not store the forecast" in capsys.readouterr().out
+
+
+def test_a_lost_comment_is_repaired_without_a_second_forecast(start, capsys):
     site, bot = start()
     site.refuse[COMMENT] = [400]
     assert bot("--publish") == 1
@@ -80,8 +92,51 @@ def test_a_lost_comment_is_repaired_by_the_next_run(start):
     assert len(site.comments) == 3
     site.sent.clear()
     assert bot("--publish") == 0
-    assert site.paths() == [FORECAST, COMMENT]
+    assert site.paths() == [COMMENT]
     assert len(site.comments) == 4
+    assert all(c["included_forecast"] for c in site.comments)
+    assert "comment repaired and confirmed" in capsys.readouterr().out
+    site.sent.clear()
+    assert bot("--publish") == 0
+    assert site.sent == []
+
+
+def test_a_repair_that_fails_is_tried_again(start):
+    site, bot = start()
+    site.refuse[COMMENT] = [400] * 4
+    assert bot("--publish") == 1
+    site.sent.clear()
+    site.refuse[COMMENT] = [400] * 4
+    assert bot("--publish") == 1
+    assert site.paths() == [COMMENT] * 4
+    assert bot("--publish") == 0
+    assert site.paths() == [COMMENT] * 8
+
+
+@pytest.mark.parametrize("comment_lost", [False, True], ids=["commented", "not"])
+@pytest.mark.parametrize(
+    ("number", "change", "again"),
+    [
+        (2, {"end_time": 1.0}, True),
+        (2, {"end_time": 9e9}, False),
+        (2, {"forecast_values": [0.3, 0.7]}, True),
+        (4, {"forecast_values": [1 / 3, 1 / 3]}, True),
+    ],
+    ids=["ended", "ends later", "another forecast", "an option is missing"],
+)
+def test_only_a_forecast_that_still_counts_is_kept(
+    start, number, change, again, comment_lost
+):
+    site, bot = start()
+    bot("--publish")
+    site.question(5000 + number)["my_forecasts"]["latest"] |= change
+    if comment_lost:
+        site.comments = [c for c in site.comments if c["on_post"] != number]
+    site.sent.clear()
+    assert bot("--publish") == 0
+    expected = [FORECAST, COMMENT] if again else [COMMENT] if comment_lost else []
+    assert site.paths() == expected
+    assert all(body["on_post"] == number for path, body in site.sent if path == COMMENT)
 
 
 def test_a_rejected_forecast_gets_no_comment(start):
@@ -158,6 +213,28 @@ def test_the_command_prints_only_its_report(start):
     assert done.returncode == 0
     assert done.stderr == ""
     assert "private" not in done.stdout
+
+
+def test_finds_the_types_that_only_appear_on_the_second_page(start, capsys):
+    newer = [post(number, "binary") for number in range(10, 130)]
+    _, bot = start([*without("binary"), *newer])
+    assert bot() == 0
+    out = capsys.readouterr().out
+    assert "120 binary" in out
+    assert "ready: 4 of 4" in out
+
+
+def test_a_page_that_fails_leaves_a_note(start, capsys):
+    site, bot = start()
+    answer = site.get
+
+    def get(path, query):
+        later = path == "posts" and query["offset"] != ["0"]
+        return (404, {}) if later else answer(path, query)
+
+    site.get = get
+    assert bot("--publish") == 0
+    assert "note  1 hidden warning in forecasting_tools" in capsys.readouterr().out
 
 
 def test_an_unreadable_question_is_reported(start, capsys):

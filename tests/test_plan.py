@@ -1,0 +1,34 @@
+"""The analysis plan and the code must say the same."""
+
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from red_bot import curves, motor
+
+PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        f"At least {motor.VALUES} values",
+        f"which give {motor.VALUES - 1} changes",
+        f"no gap longer than {motor.LONGEST_DAILY_GAP} days",
+        "between {} and {} times the median gap".format(*motor.EVEN_GAPS),
+        f"more than {motor.LARGEST_JUMP} times the one before it",
+        f"at most {motor.MOST_STEPS} steps after the last one known",
+        f"a Student-t with {motor.VALUES - 2} degrees of freedom",
+        f"and {Fraction(motor.MOTOR_WEIGHT)} of the motor's curve",
+        f"A Student-t with {curves.NU} degrees of freedom",
+        f"a scale of at least {curves.MIN_SCALE} range widths",
+    ],
+)
+def test_the_plan_has_the_numbers_of_the_code(words):
+    assert words in PLAN
+
+
+def test_the_plan_names_the_kinds_of_series_that_use_logarithms():
+    assert motor.LOGARITHMIC == {"count", "price", "index"}
+    assert "Counts, prices and indices use changes of the logarithm" in PLAN
