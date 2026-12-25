@@ -15,6 +15,16 @@ MOST_PER_QUESTION = 0.75  # dollars, for all that one question needs in all its 
 MOST_TRIES = 6  # runs on the same question: one per half hour while it is open
 MOST_TOKENS = 9000  # in one answer, with the model's reasoning
 
+# Sites that the bot never opens, although their robots.txt allows it. The terms of the
+# first three do not allow programs like this one, and the team has not read the others.
+CLOSED_SITES = (
+    "yahoo.com",
+    "stlouisfed.org",  # FRED, ALFRED and their API
+    "kalshi.com",
+    "polymarket.com",
+    "manifold.markets",
+)
+
 
 class NotAllowed(RuntimeError):
     """The run asked for something that the team has not approved."""
