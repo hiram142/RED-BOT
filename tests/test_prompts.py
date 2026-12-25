@@ -262,11 +262,13 @@ def test_the_farthest_center():
             read_answer(given, percentiles(*[value] * 6))
 
 
-def test_values_that_leave_no_curve_inside_closed_limits():
-    wild = percentiles(-1e300, -5e299, -1e299, 1e299, 5e299, 1e300)
-    assert read_answer(question("numeric"), wild)
+def test_a_fit_that_leaves_no_curve_inside_closed_limits(monkeypatch):
+    """Only wild values give one, and each computer rounds their fit in its own way."""
+    monkeypatch.setattr("red_bot.prompts.fit_percentiles", lambda *_: (0.5, 1e300))
+    text = percentiles(10, 20, 40, 60, 80, 90)
+    assert read_answer(question("numeric"), text) == (0.5, 1e300)
     with pytest.raises(Unusable, match=NOT_VALID):
-        read_answer(question("numeric", open_low=False, open_high=False), wild)
+        read_answer(question("numeric", open_low=False, open_high=False), text)
 
 
 def test_a_value_with_no_place_on_a_logarithmic_scale():
