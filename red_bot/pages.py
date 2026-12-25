@@ -36,7 +36,7 @@ NUMBER = re.compile(r"[-+−]?[$€£¥]?[\d.,]*\d%?")
 COMMON = frozenset(
     "a about according after all an and any are as at be been by can data date day do "
     "does each end for from had has have how if in into is it its latest many may month "
-    "more most much new no not number of on one only or other our per report reported "
+    "more most much no not number of on one only or other our per report reported "
     "result see since than that the their them there these they this time to total up "
     "update us use value was were what when where which who will with would year you "
     "your".split()

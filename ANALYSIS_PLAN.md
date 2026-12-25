@@ -46,8 +46,9 @@ Nobody chooses a series, and no AI model takes part. The code looks for it in th
 
 - **The question** asks for one value, on one day, month, quarter or year. If its title asks for a highest or a lowest value, a change, a difference, or what piles up until a date, there is no series.
 - **The table** has one column of dates, and those dates can only be read in one way. 01/02/2026 can be in January or in February, so a table with only dates like that one does not count.
-- **The column** of numbers is the one whose name has all its words in the title of the question. If there is none, only one column in all the pages can fit, and its name can only have general words, such as "price" or "value".
-- **The subject.** The name of the column, the titles of its table and its page, and its address have more than half of the words of the title of the question, without counting its date or words such as "what" and "will". Some words make it another series, such as "core", "real", "average", "change" or "12-month", unless the question says them too.
+- **The subject.** The name of the column, the titles of its table and its page, and its address have, together, all the words of the title of the question that tell one series from another. They can leave out its date, words such as "what" and "will", and general ones such as "price", "index" or "stock", if they keep more than half of the rest.
+- **Another series.** Some words on the page make it a different one, unless the question says them too: "core", "real", "average", "change", "12-month", a group of people, a country or a state.
+- **The column** of numbers has a name with words of the question or of its own page, or general ones such as "price" or "value". If several columns pass all these rules, the one with more words of the title of the question counts. If there is a tie, there is no series.
 - **The unit.** If the question and the table say one, it is the same. Thousands, millions and billions are in both or in none of them.
 - **The date** of the question fits the calendar of the series: daily, weekly on the same day of the week, monthly, quarterly or yearly.
 - **The last values** are final. Those of the day of the forecast do not count, and neither do those of a month, a quarter or a year that has not ended.

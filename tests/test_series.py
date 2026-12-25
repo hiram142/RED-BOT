@@ -301,11 +301,24 @@ def test_the_column_with_more_words_of_the_title():
     assert found.series.source.endswith("Adj Close")
 
 
-def test_if_the_title_names_no_column_there_must_be_only_one():
+def test_two_columns_that_could_be_the_right_one():
     asked = question("What will the price of ACME be on January 4, 2027?")
-    assert search(asked, prices("Open", "Close")) == series.SEVERAL
-    assert search(asked, prices("Value", "")) == series.SEVERAL
-    assert search(asked, prices("Close")).series.source.endswith("Close")
+    assert search(asked, prices("Value", "Close")) == series.SEVERAL
+    assert search(asked, prices("", "Close")) == series.SEVERAL
+    # The names of the other columns have nothing to do with the question.
+    for names in (("Open", "High", "Close"), ("Close",), ("Close", "Price ($)")):
+        found = search(asked, prices(*names))
+        assert found.series.source == f"http://a.com/acme {names[-1]}"
+
+
+def test_a_column_that_the_rules_of_the_question_name():
+    """Only the rules say that the rate is adjusted, and the table has both."""
+    asked = question("What will the ACME rate be on January 4, 2027?", unit="%")
+    both = prices("ACME rate", "Adjusted rate")
+    assert search(asked, both).series.source.endswith(" ACME rate")
+    asked.fine_print = "We will use the adjusted rate."
+    assert search(asked, both) == series.SEVERAL
+    assert isinstance(search(asked, prices("Adjusted rate")), Found)
 
 
 def test_two_tables_with_the_same_name():
@@ -329,11 +342,12 @@ def test_the_same_series_in_two_pages():
         ("the 10-year Treasury yield", "10 Yr"),
         ("the 10Y Treasury yield", "10 Yr"),
         ("the 2-year Treasury yield", "2 Yr"),
-        ("the 3-month Treasury bill yield", "3 Mo"),
+        ("the 3-month Treasury yield", "3 Mo"),
         ("the 3 year Treasury yield", "3 Yr"),
-        ("the 5-year Treasury yield", series.SEVERAL),
-        ("the 5-month Treasury bill yield", series.SEVERAL),
-        ("the Treasury yield", series.SEVERAL),
+        ("the UST 30Y yield", "30 Yr"),
+        ("the 5-year Treasury yield", series.UNRELATED),
+        ("the 5-month Treasury yield", series.UNRELATED),
+        ("the Treasury yield", series.UNRELATED),
     ],
 )
 def test_columns_with_a_length_of_time(title, expected):
@@ -360,8 +374,8 @@ def test_columns_with_a_length_of_time(title, expected):
     ],
 )
 def test_the_page_says_that_it_is_about_the_question(words, expected):
-    """More than half of the words of the question are in the name of the column, the
-    title of the table, the title of the page or its address."""
+    """The words of the question are in the name of the column, the title of the table,
+    the title of the page or its address."""
     for source in (
         Source("http://a.com/", words, (good(),)),
         Source("http://a.com/", "", (good(title=words),)),
@@ -372,17 +386,30 @@ def test_the_page_says_that_it_is_about_the_question(words, expected):
         assert expected or found == series.UNRELATED
 
 
-def test_a_similar_thing_is_not_enough():
-    asked = question("What will the unemployment rate be on January 4, 2027?")
-    values = good("Date|Value")
-    assert search(asked, values, title="Participation rate") == series.UNRELATED
-    assert isinstance(search(asked, values, title="Unemployment rate"), Found)
+def test_every_word_that_tells_a_series_from_others():
+    asked = question("What will the ACME anvil price index be on January 4, 2027?")
+    tables = (good("Date|Value"),)
+    for page in ("ACME price index", "Anvil price index", "ACME anvils"):
+        found = find(asked, [Source("http://a.com/", page, tables)], TODAY)
+        assert found == series.UNRELATED
+    # A page can leave out some general words, but not half of them all.
+    for page in ("ACME anvil index", "The price of anvils at ACME"):
+        found = find(asked, [Source("http://a.com/", page, tables)], TODAY)
+        assert isinstance(found, Found)
 
 
 @pytest.mark.parametrize("name", ["Open", "High", "Volume", "Visits", "Close 2", "Adj"])
 def test_a_column_with_another_name(name):
     """Although it is the only one, and the page is about the question."""
     assert search(question(CLOSE), good(f"Date|{name}")) == series.UNRELATED
+
+
+def test_a_column_with_words_of_its_page():
+    asked = question("What will the ACME Rate of Orders (ARO) be on January 4, 2027?")
+    page = "ACME Rate of Orders (ARO) and visits"
+    assert isinstance(search(asked, good("Date|Orders"), title=page), Found)
+    assert isinstance(search(asked, good("Date|ARO"), title=page), Found)
+    assert search(asked, good("Date|Volume"), title=page) == series.UNRELATED
 
 
 @pytest.mark.parametrize("name", ["", "Value", "Price", "Last Price", "Close", "Level"])
@@ -401,6 +428,10 @@ def test_a_column_with_the_name_of_the_date():
     assert search(question(CLOSE), good("Date|2027")) == series.UNRELATED
     found = search(question(CLOSE), prices("2027", "Close"))
     assert found.series.source.endswith(" Close")
+    # It is not a reason to choose one of several.
+    asked = question("What will ACME cost on January 4, 2027?")
+    page = "ACME cost in January and February"
+    assert search(asked, prices("January", "February"), title=page) == series.SEVERAL
 
 
 @pytest.mark.parametrize(
@@ -408,7 +439,9 @@ def test_a_column_with_the_name_of_the_date():
     (
         "core,real,nominal,adjusted,unadjusted,average,mean,median,change,growth,monthly,"
         "annual,annualized,yearly,YoY,m/m,ratio,futures,forecast,projected,estimate,"
-        "estimated,cumulative,previous,revised,12-month,1 yr"
+        "estimated,cumulative,previous,revised,net,gross,cash,classic,men,women,black,"
+        "youth,teenagers,UK,euro area,South Korea,Texas,New York,North Dakota,12-month,"
+        "1 yr"
     ).split(","),
 )
 def test_words_that_make_it_another_series(other):
@@ -473,6 +506,12 @@ def test_the_signs_in_the_cells(sign, names):
         same = not sign or unit in (sign, *names.split())
         assert isinstance(found, Found) is same
         assert same or found == series.OTHER_UNIT
+
+
+def test_natural_gas_is_not_sold_in_millions():
+    asked = question("What will the ACME gas price be on January 4, 2027?")
+    page = "ACME gas price (Dollars per Million Btu)"
+    assert isinstance(search(asked, good("Date|Price"), title=page), Found)
 
 
 def test_a_size_in_the_title_of_the_question():
@@ -678,6 +717,7 @@ def test_a_series_that_never_changes_has_no_season():
         ("(Dec 21 - Jan 1)", {}),
         ("in 2026/27 or 2026-2027", {}),
         ("12026 or 20261", {}),
+        ("the Russell 2000 in 2026", {Period.YEAR: ["2026-01-01"]}),
         ("nothing", {}),
     ],
 )  # fmt: skip

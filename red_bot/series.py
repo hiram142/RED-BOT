@@ -40,13 +40,28 @@ NOT_ONE_VALUE = re.compile(
     re.IGNORECASE,
 )
 
-# A column can have these words in its name although the question does not say them.
+# A column can have these words in its name although nothing else says them.
 GENERAL = frozenset("amount close last level observation price".split())
-# But these make it another series, unless the question says them too.
+# And a page can leave these words of the question out.
+OPTIONAL = frozenset(
+    "close company ending final following index indice last level market official period "
+    "price published released retail share spot stock ticker trading".split()
+)
+# But these make it another series, unless the question says them too: other ways to
+# measure the same thing, and groups of people and places that are only a part of it.
 ANOTHER = re.compile(
     r"\b(core|real(?!.time)|nominal|(?:un)?adjusted|average|mean|median|chang\w+|"
     r"growth|monthly|annual\w*|yearly|[ymq][/o][ymq]|ratio|futures|forecasts?|"
-    r"projec\w+|estimat\w+|cumulative|previous|revised)\b",
+    r"projec\w+|estimat\w+|cumulative|previous|revised|net|gross|cash|classic|men|"
+    r"women|male|female|black|white|hispanic|asian|youth|teen\w*|urban|rural|"
+    r"uk|united kingdom|euro area|eurozone|canada|mexico|japan|china|germany|france|"
+    r"italy|spain|india|brazil|australia|(?:south )?korea|switzerland|alabama|alaska|"
+    r"arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|"
+    r"idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|"
+    r"massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|"
+    r"new (?:hampshire|jersey|mexico|york)|(?:north|south) (?:carolina|dakota)|ohio|"
+    r"oklahoma|oregon|pennsylvania|rhode island|tennessee|texas|utah|vermont|"
+    r"(?:west )?virginia|washington|wisconsin|wyoming)\b",
     re.IGNORECASE,
 )
 
@@ -56,14 +71,14 @@ SPANS = {
     "week": "w|wks?|weeks?",
     "day": "d|days?",
 }
-LENGTH = rf"\d+({'|'.join(SPANS)})"
+LENGTH = rf"\d+(p\d+)?({'|'.join(SPANS)})"  # such as 10year or 1p5month
 
 # If the question and the table say a unit, it must be the same.
 UNITS = {
     "percent": r"%|\bper ?cent|\bpct\b",
     "basis points": r"\bbasis points?\b|\bbps?\b",
     "dollars": r"\$|\busd\b|\bdollars?\b",
-    "euros": r"€|\beur\b|\beuros?\b",
+    "euros": r"€|\beur\b|\beuros?\b(?! area)",
     "pounds": r"£|\bgbp\b|\bsterling\b",
     "yen": r"¥|\bjpy\b|\byen\b",
     "yuan": r"\bcny\b|\brmb\b|\byuan\b",
@@ -72,7 +87,7 @@ UNITS = {
 # These must be in both or in none of them.
 SIZES = {
     "thousand": r"\bthousands?\b|\b000s\b",
-    "million": r"\bmillions?\b|\bmn\b",
+    "million": r"\bmillions?\b(?! btu)|\bmn\b",
     "billion": r"\bbillions?\b|\bbn\b",
     "trillion": r"\btrillions?\b|\btn\b",
 }
@@ -163,34 +178,38 @@ def find(
     if not targets:
         return NO_DATE
 
-    # "What will X close at?" has all the words of "Close", but not those of "Adj Close".
-    # If the title names no column, there must be only one.
-    asked = _plain(f"{_without_dates(title)} {unit}")
-    names = {column: _plain(_without_units(column.name)) for column in targets}
-    most = max((len(name) for name in names.values() if name <= asked), default=0)
-    best = [
-        column
-        for column, name in names.items()
-        if not most or (name <= asked and len(name) == most)
-    ]
+    related = [column for column in targets if _is_about(column, question, title)]
+    if not related:
+        return UNRELATED
+    fitting = [column for column in related if _has_the_unit(column, f"{title} {unit}")]
+    if not fitting:
+        return OTHER_UNIT
+
+    # "What will X close at?" has all the words of "Close", but not those of "Price".
+    asked = _plain(_without_dates(title))
+    names = {column: len(_plain(column.name) & asked) for column in fitting}
+    best = [column for column in fitting if names[column] == max(names.values())]
     # The same series can be in two pages, and one of them can start earlier.
     if len({(c.dates[-VALUES:], c.values[-VALUES:]) for c in best}) > 1:
         return SEVERAL
     column = max(best, key=lambda column: len(column.dates))
-    if names[column] - asked - GENERAL or not _is_about(column, question, title):
-        return UNRELATED
-    if not _has_the_unit(column, f"{title} {unit}"):
-        return OTHER_UNIT
+    # "Rate" is not the right one if the rules also talk of "Adjusted rate".
+    if any(_measures(other.name) - _measures(column.name) for other in fitting):
+        return SEVERAL
     return Found(_series(question, title, column), targets[column])
 
 
 def _plain(text: str) -> set[str]:
-    """The words of a text. "10-year", "10 Yr" and "10Y" are the same one."""
+    """The words of a text. "10-year", "10 Yr" and "10Y" are the same one. So are "Brent
+    crude oil" and "Brent", or "UST" and "Treasury"."""
+    text = re.sub(r"\b(brent|wti) crude( oil)?\b", r"\1", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bUST\b", "Treasury", text)
+    text = re.sub(r"(?<=\d)\.(?=\d)", "p", text)  # 1.5 is one word, and not two
     for span, ways in SPANS.items():
-        way = rf"(?<![\w.])(\d+)[- ]?(?:{ways})\b"
+        way = rf"\b(\d+(?:p\d+)?)[- ]?(?:{ways})\b"
         text = re.sub(way, rf" \1{span} ", text, flags=re.IGNORECASE)
     found = words(text) | set(re.findall(r"(?<![\w.,])\d(?![\w.,])", text))
-    return {re.sub("^clos(e|es|ed|ing)$", "close", word) for word in found}
+    return {re.sub(r"^(clos|approv)(e|es|ed|ing|al)$", r"\1e", word) for word in found}
 
 
 def _is_about(column: _Column, question: NumericQuestion, title: str) -> bool:
@@ -199,10 +218,16 @@ def _is_about(column: _Column, question: NumericQuestion, title: str) -> bool:
     rules = f"{title} {question.resolution_criteria} {question.fine_print}"
     if _measures(said) - _measures(rules):
         return False
-    # More than half of the words of the title, without its date. A file has no title,
-    # so the words of its address also count.
-    wanted = _plain(_without_dates(title))
-    return 2 * len(wanted & _plain(f"{said} {column.url}")) > len(wanted)
+    wanted = _plain(_without(SIZES, _without_dates(title)))
+    # A name such as "Open" or "Volume" has nothing to do with the rest.
+    name = _plain(_without(SIZES, _without(UNITS, column.name)))
+    known = _plain(f"{column.about} {question.unit_of_measure or ''}")
+    if name - wanted - known - GENERAL - _measures(rules):
+        return False
+    # The page has every word of the title that tells a series from others, and more than
+    # half of them all. A file has no title, so the words of its address also count.
+    absent = wanted - _plain(f"{said} {column.url}")
+    return absent <= OPTIONAL and 2 * len(absent) < len(wanted)
 
 
 def _measures(text: str) -> set[str]:
@@ -211,10 +236,10 @@ def _measures(text: str) -> set[str]:
     return found | {word for word in _plain(text) if re.fullmatch(LENGTH, word)}
 
 
-def _without_units(name: str) -> str:
-    for unit in (*UNITS.values(), *SIZES.values()):
-        name = re.sub(unit, " ", name, flags=re.IGNORECASE)
-    return name
+def _without(signs: dict[str, str], text: str) -> str:
+    for sign in signs.values():
+        text = re.sub(sign, " ", text, flags=re.IGNORECASE)
+    return text
 
 
 def _has_the_unit(column: _Column, asked: str) -> bool:
@@ -274,7 +299,8 @@ NAME = (
 )
 WEEKDAY = r"(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,? )?"
 DAY, MONTH = r"(?P<day>\d{1,2})", r"(?P<month>\d{1,2})"
-YEAR, QUARTER = r"(?P<year>(?:18|19|20)\d\d)", r"q(?P<quarter>[1-4])"
+YEAR = r"(?<!russell )(?P<year>(?:18|19|20)\d\d)"  # the Russell 2000 is an index
+QUARTER = r"q(?P<quarter>[1-4])"
 
 # How a date can be written, in a table or in a title. The first ones go first, because
 # "August 17, 2026" also has a year in it.
