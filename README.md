@@ -2,7 +2,7 @@
 
 A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futureeval/) tournaments.
 
-**Status: phase 1 of 4.** The bot reads the [bot testing area](https://www.metaculus.com/tournament/bot-testing-area/) and publishes one fixed forecast for each question type: binary, multiple choice, numeric and discrete. These forecasts are placeholders that check the connection. The bot does not predict anything yet, and it uses no AI models.
+**Status: phase 1 of 4.** The bot reads the [bot testing area](https://www.metaculus.com/tournament/bot-testing-area/) and publishes one fixed forecast for each question type: binary, multiple choice, numeric and discrete. These forecasts are placeholders that check the connection. The bot can also ask AI models, but so far it has only done that with a simulated provider, and the runs on GitHub do not use it.
 
 ## Run it on GitHub
 
@@ -11,7 +11,7 @@ A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futur
 3. In **Actions → Bot testing area**, press **Run workflow**. It reads and checks everything but sends nothing.
 4. Run it again with **Send the fixed forecasts** ticked to publish.
 
-The last line of the run says how many question types worked. A second run skips what is already done. If only the comment failed, it sends only the comment.
+The last line of the run says how many question types worked. A question gets one forecast: a second run skips it, or sends a short comment if the first one was lost.
 
 ## Run it on a computer
 
@@ -26,12 +26,25 @@ uv run python main.py --publish
 
 Options: `--per-type 2` takes two questions of each type, and `--repeat` forecasts again what is already done.
 
+## Ask the AI models
+
+`--models` replaces the fixed forecasts with the average of the models in [`models.toml`](models.toml). **This costs money, even without `--publish`.** It needs an environment variable named `OPENROUTER_API_KEY`.
+
+```
+uv run python main.py --models             # asks the models and sends nothing
+uv run python main.py --models --publish
+```
+
+The log shows the tokens and the cost of each model, never its forecast. To change a model or a provider, edit `models.toml`, or make another file and use `--models other.toml`.
+
 ## Limits built into the code
 
 - Only the bot testing area is allowed. Any other tournament stops with an error.
 - Nothing runs on a schedule.
 - Run logs are public, so they never show forecasts, reasoning or keys.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
+- The models can spend at most 0.75 dollars on a question, and each one writes at most 9,000 tokens. The worst case is kept aside before each call.
+- An answer that was cut, or that does not follow the format, is not used. The average uses the other models, and the log says why.
 
 ## Files
 
@@ -39,15 +52,19 @@ Options: `--per-type 2` takes two questions of each type, and `--repeat` forecas
 |---|---|
 | `main.py` | Reads the options, runs the bot and prints the report |
 | `red_bot/rules.py` | Which tournaments and question types are allowed |
-| `red_bot/forecasts.py` | Makes the forecasts; fixed values for now |
+| `red_bot/forecasts.py` | The fixed forecasts that check the connection |
+| `models.toml` | The AI models, their prices and their providers |
+| `red_bot/ensemble.py` | Asks the models about a question and averages their answers |
+| `red_bot/prompts.py` | What the bot asks, and how it reads an answer |
+| `red_bot/models.py` | One call to one model, its cost and its errors |
 | `red_bot/curves.py` | Smooth curves for numeric and discrete questions |
 | `red_bot/motor.py` | The statistical motor and its rules; not used by the bot yet |
-| `red_bot/record.py` | The numbers that rebuild a forecast, for the bot's comment; not used by the bot yet |
+| `red_bot/record.py` | The numbers that rebuild a forecast, for the bot's comment |
 | `red_bot/checks.py` | Checks a forecast against the site's rules |
 | `red_bot/site.py` | Talks to Metaculus |
 | `red_bot/runner.py` | Handles one question at a time |
 | `red_bot/quiet.py` | Keeps private text out of the logs |
-| `tests/` | Tests, including the simulated site |
+| `tests/` | Tests, including the simulated site and the simulated provider of models |
 | `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
 | `analyze.py` | Does what the plan says, on a file with the season's questions |
 | `red_bot/analysis.py` | The rules and the arithmetic behind `analyze.py` |
