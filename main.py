@@ -1,15 +1,18 @@
-"""Runs RED-BOT. Phase 1: fixed forecasts, in the bot testing area only."""
+"""Runs RED-BOT in the bot testing area, with fixed forecasts or with AI models."""
 
 import argparse
 import os
 import sys
+from functools import partial
+from pathlib import Path
 
 from red_bot.quiet import describe, hide_library_messages
 
 hide_library_messages()  # first, because the library also logs while it loads
 
+from red_bot import ensemble, models
 from red_bot.rules import QUESTION_TYPES
-from red_bot.runner import Result, run
+from red_bot.runner import Result, fixed, run
 from red_bot.site import API_URL, Site
 
 
@@ -25,6 +28,15 @@ def read_options(arguments: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--repeat", action="store_true", help="forecast again what is already done"
+    )
+    parser.add_argument(
+        "--models",
+        type=Path,
+        nargs="?",
+        const=models.FILE,
+        metavar="FILE",
+        help="ask the AI models in this file (models.toml if you give none), which "
+        "costs money; without this, forecasts are fixed placeholders",
     )
     return parser.parse_args(arguments)
 
@@ -43,15 +55,27 @@ def main(
         print("METACULUS_TOKEN is not set. Nothing was done.")
         return 2
 
+    make, source = fixed, "fixed forecasts"
+    if options.models:
+        chosen = models.load(options.models)
+        keys = {model.key for model in chosen}
+        if missing := sorted(k for k in keys if not os.environ.get(k, "").strip()):
+            print(f"{', '.join(missing)} is not set. Nothing was done.")
+            return 2
+        make = partial(ensemble.forecast, models=chosen)
+        source = f"forecasts from {len(chosen)} AI models"
+
     hidden = hide_library_messages()
-    print("RED-BOT phase 1: fixed forecasts, bot testing area only")
+    print(f"RED-BOT: {source}, bot testing area only")
     print("Mode:", "publish" if options.publish else "dry run, nothing is sent")
     site = Site(token, base_url, pause)
     try:
         if site.account().get("is_bot") is False:
             print("This token belongs to a person. Use the bot's token.")
             return 2
-        seen, results = run(site, options.publish, options.per_type, options.repeat)
+        seen, results = run(
+            site, options.publish, options.per_type, options.repeat, make
+        )
     except Exception as error:
         print("Could not read from Metaculus:", describe(error))
         return 1
@@ -61,6 +85,8 @@ def main(
     for result in results:
         mark = "ok  " if result.ok else "FAIL"
         print(f"  {mark}  {result.type:15}  post {result.post_id}  {result.detail}")
+        for note in result.notes:
+            print(f"        {note}")
     for note in hidden.own:
         print(f"  note  {note}")
     for post in hidden.unreadable:
@@ -68,6 +94,9 @@ def main(
     for source, n in sorted(hidden.count.items()):
         print(f"  note  {n} hidden {source}")
 
+    if options.models:
+        spent = sum(result.cost for result in results)
+        print(f"Spent on models: {spent:.4f} dollars at most")
     done = sum(passed(kind, results) for kind in QUESTION_TYPES)
     verb = "published" if options.publish else "ready"
     print(f"Question types {verb}: {done} of {len(QUESTION_TYPES)}")
