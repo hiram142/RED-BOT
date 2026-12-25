@@ -11,7 +11,8 @@ ALLOWED_TOURNAMENTS = frozenset({TEST_AREA})
 
 QUESTION_TYPES = ("binary", "multiple_choice", "numeric", "discrete")
 
-MOST_PER_QUESTION = 0.75  # dollars, for everything that one question needs
+MOST_PER_QUESTION = 0.75  # dollars, for all that one question needs in all its runs
+MOST_TRIES = 6  # runs on the same question: one per half hour while it is open
 MOST_TOKENS = 9000  # in one answer, with the model's reasoning
 
 

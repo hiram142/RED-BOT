@@ -55,7 +55,7 @@ def main(
         print("METACULUS_TOKEN is not set. Nothing was done.")
         return 2
 
-    make, source = fixed, "fixed forecasts"
+    make, least, source = fixed, None, "fixed forecasts"
     if options.models:
         chosen = models.load(options.models)
         keys = {model.key for model in chosen}
@@ -63,6 +63,7 @@ def main(
             print(f"{', '.join(missing)} is not set. Nothing was done.")
             return 2
         make = partial(ensemble.forecast, models=chosen)
+        least = partial(ensemble.least, models=chosen)
         source = f"forecasts from {len(chosen)} AI models"
 
     hidden = hide_library_messages()
@@ -74,7 +75,7 @@ def main(
             print("This token belongs to a person. Use the bot's token.")
             return 2
         seen, results = run(
-            site, options.publish, options.per_type, options.repeat, make
+            site, options.publish, options.per_type, options.repeat, make, least
         )
     except Exception as error:
         print("Could not read from Metaculus:", describe(error))

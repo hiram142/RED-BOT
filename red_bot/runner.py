@@ -1,16 +1,27 @@
 """Forecasts one question at a time, so one failure does not stop the rest."""
 
+import logging
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
+from uuid import uuid4
 
 from forecasting_tools.data_models.questions import MetaculusQuestion
 
 from red_bot.checks import problems
 from red_bot.forecasts import Forecast, fixed_forecast
 from red_bot.quiet import describe
-from red_bot.rules import QUESTION_TYPES, TEST_AREA, NotAllowed, is_in_test_area
+from red_bot.rules import (
+    MOST_PER_QUESTION,
+    MOST_TRIES,
+    QUESTION_TYPES,
+    TEST_AREA,
+    NotAllowed,
+    is_in_test_area,
+)
 from red_bot.site import Site, active_forecast
+from red_bot.spending import Spending, by_run, write
 
 COMMENT = (
     "RED-BOT connection test. This forecast is a fixed placeholder that checks the "
@@ -21,7 +32,17 @@ LOST = (
     "The bot does not forecast a question twice."
 )
 
-Maker = Callable[[MetaculusQuestion], Forecast]
+NOT_ENOUGH = "not enough money left to ask a model"
+TRIED = f"{MOST_TRIES} runs already tried it"
+TAKEN = "another run took it"
+NOT_STORED = "the site did not store the spending note"
+
+logger = logging.getLogger(__name__)
+Maker = Callable[..., Forecast]
+
+
+class Refused(Exception):
+    """The bot must not pay for this question now. The reason is safe to publish."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +54,7 @@ class Result:
     notes: tuple[str, ...] = ()
     cost: float = 0.0  # in dollars
     unsent: Forecast | None = None  # made, but the site did not keep all of it
+    spending: Spending | None = None  # kept aside, until the bot notes the real cost
 
 
 def fixed(question: MetaculusQuestion) -> Forecast:
@@ -60,7 +82,13 @@ def handle(
     make: Maker,
     publish: bool,
     repeat: bool = False,
+    least: Callable[[MetaculusQuestion], float] | None = None,
 ) -> Result:
+    """One question, from the first look to the last check.
+
+    `least` says how many dollars the bot needs to start. Without it, a forecast costs
+    nothing. A run that does not publish leaves nothing on the site, not even notes.
+    """
     result = Result(question.get_question_type(), question.id_of_post, False, "")
     step = "making the forecast"
     try:
@@ -70,8 +98,18 @@ def handle(
         # second one would pay the models again.
         if publish and not repeat and active_forecast(question) is not None:
             return _keep(site, result)
+        spending = None
+        if publish and least is not None:
+            step = "setting the money aside"
+            spending = _set_aside(site, question, least(question), repeat)
+            make = partial(make, dollars=spending.dollars)
+            step = "making the forecast"
         forecast = make(question)
-        result = replace(result, notes=forecast.notes, cost=forecast.cost)
+        # If the line above fails, nobody knows the cost, and all of the money counts.
+        notes = forecast.notes
+        if spending is not None and spending.dollars < MOST_PER_QUESTION:
+            notes = (f"earlier runs left {spending.dollars:.4f} dollars", *notes)
+        result = replace(result, notes=notes, cost=forecast.cost, spending=spending)
         if forecast.payload is None:
             return replace(result, detail="no model gave a forecast to use")
         step = "checking the forecast"
@@ -79,9 +117,55 @@ def handle(
             return replace(result, detail=f"invalid: {'; '.join(found)}")
         if not publish:
             return replace(result, ok=True, detail="ready, not sent")
+    except Refused as reason:
+        return replace(result, detail=str(reason))
     except Exception as error:  # isolates the question
         return _failed(result, step, error)
     return _send(site, question, forecast, result)
+
+
+def _set_aside(
+    site: Site, question: MetaculusQuestion, least: float, repeat: bool
+) -> Spending:
+    """Notes on the site that this run can spend all the money left for a question.
+
+    Nothing is paid until the site has the note. So a run that is cut cannot forget
+    what it spent, and two runs at the same time cannot pay for the same question.
+    """
+    post, number = question.id_of_post, question.id_of_question
+    earlier = by_run(site.my_comments(post), number)
+    left = round(MOST_PER_QUESTION - sum(earlier.values()), 6)
+    if left < least:
+        raise Refused(NOT_ENOUGH)
+    if len(earlier) >= MOST_TRIES:
+        raise Refused(TRIED)
+    # The list of questions may be old, and another run may have finished since then.
+    if earlier and not repeat and site.my_forecast(question) is not None:
+        raise Refused(TAKEN)
+
+    mine = Spending(number, run=uuid4().hex[:8], dollars=left, done=False)
+    try:
+        site.post_question_comment(post, write(mine), included_forecast=False)
+        new = by_run(site.my_comments(post), number).keys() - earlier.keys()
+        if mine.run not in new:
+            raise Refused(NOT_STORED)
+        if len(new) > 1:
+            raise Refused(TAKEN)
+    except Exception:
+        _settle(site, post, mine, 0.0)  # no model was asked
+        raise
+    return mine
+
+
+def _settle(site: Site, post_id: int, spending: Spending, cost: float) -> None:
+    """Notes what a question really cost. Until then, all that was kept aside counts."""
+    final = replace(spending, dollars=round(cost, 6), done=True)
+    try:
+        site.post_question_comment(post_id, write(final), included_forecast=False)
+    except Exception as error:  # the next run will have less money, and nothing else
+        logger.warning(
+            "the cost of post %s was not noted: %s", post_id, describe(error)
+        )
 
 
 def _keep(site: Site, result: Result) -> Result:
@@ -142,14 +226,22 @@ def run(
     per_type: int = 1,
     repeat: bool = False,
     make: Maker = fixed,
+    least: Callable[[MetaculusQuestion], float] | None = None,
 ) -> tuple[Counter, list[Result]]:
     questions = site.open_questions(TEST_AREA)
     seen = Counter(question.get_question_type() for question in questions)
     chosen = pick(questions, per_type)
-    results = [handle(site, question, make, publish, repeat) for question in chosen]
+    results = []
+    for question in chosen:
+        result = handle(site, question, make, publish, repeat, least)
+        if result.spending is not None and result.unsent is None:
+            _settle(site, result.post_id, result.spending, result.cost)
+        results.append(result)
     # The models are already paid, and only this run has their reasoning. So what the
     # site did not keep gets a second try at the end, when a short failure has passed.
     for i, (question, result) in enumerate(zip(chosen, results, strict=True)):
         if result.unsent is not None:
             results[i] = _send(site, question, result.unsent, result, again=True)
+            if result.spending is not None:
+                _settle(site, result.post_id, result.spending, result.cost)
     return seen, results

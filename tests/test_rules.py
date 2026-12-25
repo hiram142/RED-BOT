@@ -9,7 +9,13 @@ from fake_site import post, rejection
 from forecasting_tools.data_models.data_organizer import DataOrganizer
 
 from red_bot.checks import NOT_A_NUMBER, problems
-from red_bot.rules import ALLOWED_TOURNAMENTS, TEST_AREA, NotAllowed
+from red_bot.rules import (
+    ALLOWED_TOURNAMENTS,
+    MOST_PER_QUESTION,
+    MOST_TRIES,
+    TEST_AREA,
+    NotAllowed,
+)
 from red_bot.site import Site
 
 WORKFLOWS = Path(__file__).parent.parent / ".github" / "workflows"
@@ -106,6 +112,10 @@ def test_the_schedule_check_has_a_line_for_each_half_hour_and_stops_after_januar
     minutes = {60 * int(hour) + int(minute) for minute, hour in lines}
     assert minutes == {7 + 30 * half_hour for half_hour in range(48)}
     assert "\npermissions: {}\n" in text
+
+
+def test_the_limits_of_money():
+    assert (MOST_PER_QUESTION, MOST_TRIES) == (0.75, 6)
 
 
 def test_workflow_actions_are_pinned():

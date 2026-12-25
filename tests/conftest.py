@@ -5,6 +5,8 @@ from fake_site import TOKEN, FakeSite, conditional, post
 import main
 from red_bot.models import Model
 
+NAMES = ["one", "two", "three"]  # of the models
+
 
 def typical_posts() -> list[dict]:
     """One question of each type, plus others that a run should leave alone."""
@@ -53,5 +55,19 @@ def provider(monkeypatch):
 @pytest.fixture
 def three(provider) -> list[Model]:
     """Three models of the fake provider: 4 and 20 dollars per million tokens."""
-    names = ("one", "two", "three")
-    return [Model(n, f"maker/{n}", provider.url, "FAKE_KEY", 4, 20) for n in names]
+    return [Model(n, f"maker/{n}", provider.url, "FAKE_KEY", 4, 20) for n in NAMES]
+
+
+@pytest.fixture
+def run(start, provider, tmp_path):
+    """A site, a provider and the bot with three models of that provider."""
+
+    def begin(posts=None, **options):
+        site, bot = start(posts, **options)
+        file = tmp_path / "models.toml"
+        entry = '[[models]]\nname = "{0}"\nmodel = "maker/{0}"\nurl = "{1}"\n'
+        entry += 'key = "FAKE_KEY"\ninput = 4\noutput = 20\n'
+        file.write_text("\n".join(entry.format(n, provider.url) for n in NAMES))
+        return site, lambda *arguments: bot("--models", str(file), *arguments)
+
+    return begin

@@ -6,9 +6,9 @@ import threading
 from dataclasses import replace
 
 import pytest
-from conftest import typical_posts
+from conftest import NAMES, typical_posts
 from fake_models import KEY, THOUGHTS, refuses, says
-from fake_site import SEASON, TOKEN, post
+from fake_site import COMMENT, FORECAST, NOTE, SEASON, TOKEN, post
 from forecasting_tools.data_models.data_organizer import DataOrganizer
 
 from red_bot import ensemble, record
@@ -20,8 +20,7 @@ from red_bot.prompts import NO_LINE, PERCENTILES, read_answer
 from red_bot.record import MARK, code_version, read
 from red_bot.rules import MOST_PER_QUESTION
 
-FORECAST, COMMENT = "questions/forecast", "comments/create"
-NAMES = ["one", "two", "three"]
+PAID = [NOTE, FORECAST, COMMENT, NOTE]  # what a question leaves on the site
 
 
 def question(kind="binary", **extra):
@@ -199,6 +198,13 @@ def test_a_question_never_goes_over_its_limit(forecast, provider):
     assert len(provider.asked) == 2
 
 
+def test_the_cheapest_model_says_how_much_money_is_needed(three):
+    cheap = replace(three[1], input=0, output=10)
+    models = [three[0], cheap, three[2]]
+    assert ensemble.least(question(), models) == pytest.approx(0.09)
+    assert ensemble.least(question(), three) > 0.18  # the answer and the prompt
+
+
 def test_the_three_models_work_at_the_same_time(forecast, provider):
     together = threading.Barrier(3, timeout=5)
 
@@ -213,29 +219,15 @@ def test_the_three_models_work_at_the_same_time(forecast, provider):
 # ------------------------------------------------------------------ whole runs
 
 
-@pytest.fixture
-def run(start, provider, tmp_path):
-    """A site, a provider and the bot with three models of that provider."""
-
-    def begin(posts=None, **options):
-        site, bot = start(posts, **options)
-        file = tmp_path / "models.toml"
-        entry = '[[models]]\nname = "{0}"\nmodel = "maker/{0}"\nurl = "{1}"\n'
-        entry += 'key = "FAKE_KEY"\ninput = 4\noutput = 20\n'
-        file.write_text("\n".join(entry.format(n, provider.url) for n in NAMES))
-        return site, lambda *arguments: bot("--models", str(file), *arguments)
-
-    return begin
-
-
 def test_publishes_the_four_types_with_models(run, provider, capsys):
     site, bot = run()
     assert bot("--publish") == 0
-    assert site.paths() == [FORECAST, COMMENT] * 4
+    assert site.paths() == PAID * 4
     assert sorted(provider.calls()) == sorted(f"maker/{n}" for n in NAMES * 4)
-    assert all(c["is_private"] and c["included_forecast"] for c in site.comments)
-    assert all(c["text"].count(THOUGHTS) == 3 for c in site.comments)
-    by_post = {c["on_post"]: read(c["text"]) for c in site.comments}
+    comments = site.explanations()
+    assert all(c["is_private"] and c["included_forecast"] for c in comments)
+    assert all(c["text"].count(THOUGHTS) == 3 for c in comments)
+    by_post = {c["on_post"]: read(c["text"]) for c in comments}
     assert [bool(by_post[n]) for n in (1, 2, 3, 4)] == [True, False, True, False]
     out = capsys.readouterr().out
     assert "RED-BOT: forecasts from 3 AI models, bot testing area only" in out
@@ -282,9 +274,13 @@ def test_the_second_try_sends_the_same_without_asking_again(run, provider, path)
     site.refuse[path] = [400]
     assert bot("--publish") == 0
     assert len(provider.asked) == 12
-    assert all(c["text"].count(THOUGHTS) == 3 for c in site.comments)
+    assert all(c["text"].count(THOUGHTS) == 3 for c in site.explanations())
     refused = [body for where, body in site.sent if where == path]
     assert refused[0] == refused[-1]
+    # The cost is noted once, when the bot is done with the question.
+    notes = [n for n, (where, _) in enumerate(site.sent) if where == NOTE]
+    assert [n for n in notes if site.sent[n][1]["on_post"] == 2] == [0, notes[-1]]
+    assert notes[-1] == len(site.sent) - 1
 
 
 def test_a_dry_run_asks_the_models_and_sends_nothing(run, provider, capsys):
@@ -311,7 +307,7 @@ def test_repeat_asks_the_models_again(run, provider):
     site.sent.clear()
     assert bot("--publish", "--repeat") == 0
     assert len(provider.asked) == 12
-    assert site.paths() == [FORECAST, COMMENT] * 4
+    assert site.paths() == PAID * 4
 
 
 def test_a_question_without_any_model_gets_nothing(run, provider, capsys):
@@ -319,7 +315,7 @@ def test_a_question_without_any_model_gets_nothing(run, provider, capsys):
     for name in NAMES:  # the first question is the binary one
         provider.next[f"maker/{name}"] = [refuses(400)]
     assert bot("--publish") == 1
-    assert site.paths() == [FORECAST, COMMENT] * 3
+    assert site.paths() == [NOTE, NOTE] + PAID * 3
     out = capsys.readouterr().out
     assert "FAIL  binary           post 2  no model gave a forecast to use" in out
     assert "published: 3 of 4" in out
