@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from red_bot import analysis, curves, motor
+from red_bot import analysis, curves, motor, prompts, rules
 
 PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
 
@@ -23,6 +23,9 @@ PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
         f"and {Fraction(motor.MOTOR_WEIGHT)} of the motor's curve",
         f"A Student-t with {curves.NU} degrees of freedom",
         f"a scale of at least {curves.MIN_SCALE} range widths",
+        "its {}, {}, {}, {}, {} and {}% percentiles".format(*prompts.PERCENTILES),
+        f"a center at most {prompts.FARTHEST} range widths away",
+        f"at most {rules.MOST_TOKENS:,} output tokens, reasoning included",
         f"no resolution {analysis.WAIT.days} days after the official close",
         f"fewer than {analysis.FEWEST} questions took part",
         f"we resample the questions {analysis.RESAMPLES:,} times with replacement",

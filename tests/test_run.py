@@ -84,16 +84,50 @@ def test_another_question_of_the_group_does_not_confirm_a_forecast(start, capsys
     assert "the site did not store the forecast" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("path", [FORECAST, COMMENT])
+def test_what_the_site_refuses_gets_a_second_try_at_the_end(start, capsys, path):
+    site, bot = start()
+    site.refuse[path] = [400]
+    assert bot("--publish") == 0
+    once = [FORECAST, COMMENT] * 3
+    first = [FORECAST] if path == FORECAST else [FORECAST, COMMENT]
+    second = [FORECAST, COMMENT] if path == FORECAST else [COMMENT]
+    assert site.paths() == first + once + second
+    assert len(site.comments) == 4
+    assert all(c["included_forecast"] for c in site.comments)
+    assert capsys.readouterr().out.count("published on the second try") == 1
+
+
+@pytest.mark.parametrize("path", [FORECAST, COMMENT])
+def test_the_second_try_does_not_repeat_what_the_site_kept(start, path):
+    """The site keeps it, but the answer gets lost."""
+    site, bot = start(without("binary"))
+    answer, lost = site.post, []
+
+    def post_and_lose(where, body):
+        status, reply = answer(where, body)
+        if where == path and not lost:
+            lost.append(where)
+            return 400, {}
+        return status, reply
+
+    site.post = post_and_lose
+    bot("--publish")
+    assert lost
+    assert sorted(site.paths()) == [COMMENT] * 3 + [FORECAST] * 3
+    assert len(site.comments) == 3
+
+
 def test_a_lost_comment_is_repaired_without_a_second_forecast(start, capsys):
     site, bot = start()
-    site.refuse[COMMENT] = [400]
+    site.refuse[COMMENT] = [400] * 5
     assert bot("--publish") == 1
     assert site.paths().count(FORECAST) == 4  # the other questions went on
     assert len(site.comments) == 3
     site.sent.clear()
     assert bot("--publish") == 0
     assert site.paths() == [COMMENT]
-    assert len(site.comments) == 4
+    assert "was lost" in site.comments[-1]["text"]
     assert all(c["included_forecast"] for c in site.comments)
     assert "comment repaired and confirmed" in capsys.readouterr().out
     site.sent.clear()
@@ -101,16 +135,21 @@ def test_a_lost_comment_is_repaired_without_a_second_forecast(start, capsys):
     assert site.sent == []
 
 
-def test_a_repair_that_fails_is_tried_again(start):
+def test_a_repair_that_fails_is_tried_again_in_the_next_run(start, capsys):
     site, bot = start()
-    site.refuse[COMMENT] = [400] * 4
+    site.refuse[COMMENT] = [400] * 8
     assert bot("--publish") == 1
     site.sent.clear()
     site.refuse[COMMENT] = [400] * 4
     assert bot("--publish") == 1
     assert site.paths() == [COMMENT] * 4
+    assert "failed while sending the comment: HTTPError 400" in capsys.readouterr().out
+    site.forgets = COMMENT
+    assert bot("--publish") == 1
+    assert "the site did not store the comment" in capsys.readouterr().out
+    site.forgets = None
     assert bot("--publish") == 0
-    assert site.paths() == [COMMENT] * 8
+    assert site.paths() == [COMMENT] * 12
 
 
 @pytest.mark.parametrize("comment_lost", [False, True], ids=["commented", "not"])
@@ -119,12 +158,12 @@ def test_a_repair_that_fails_is_tried_again(start):
     [
         (2, {"end_time": 1.0}, True),
         (2, {"end_time": 9e9}, False),
-        (2, {"forecast_values": [0.3, 0.7]}, True),
-        (4, {"forecast_values": [1 / 3, 1 / 3]}, True),
+        (2, {"forecast_values": [0.3, 0.7]}, False),
+        (4, {"forecast_values": [1 / 3, 1 / 3]}, False),
     ],
     ids=["ended", "ends later", "another forecast", "an option is missing"],
 )
-def test_only_a_forecast_that_still_counts_is_kept(
+def test_any_forecast_that_still_counts_is_kept(
     start, number, change, again, comment_lost
 ):
     site, bot = start()
@@ -141,9 +180,9 @@ def test_only_a_forecast_that_still_counts_is_kept(
 
 def test_a_rejected_forecast_gets_no_comment(start):
     site, bot = start()
-    site.refuse[FORECAST] = [400]
+    site.refuse[FORECAST] = [400] * 5
     assert bot("--publish") == 1
-    assert site.paths().count(FORECAST) == 4
+    assert site.paths().count(FORECAST) == 8
     assert site.paths().count(COMMENT) == 3
 
 
@@ -188,7 +227,7 @@ def test_logs_hide_forecasts_keys_and_replies(start, capfd):
     site, bot = start(
         [post(4, "multiple_choice", options=options), *without("multiple_choice")]
     )
-    site.refuse[FORECAST] = [400] * 4
+    site.refuse[FORECAST] = [400] * 8
     assert bot("--publish") == 1
     shown = "".join(capfd.readouterr())
     assert shown.count("failed while sending the forecast: HTTPError 400") == 4

@@ -59,10 +59,10 @@ def fit(places: Sequence[float], probabilities: Sequence[float]) -> tuple[float,
     return float(center), max(float(scale), MIN_SCALE)
 
 
-def curve_from_percentiles(
+def fit_percentiles(
     question: NumericQuestion, percentiles: Mapping[float, float]
-) -> list[float]:
-    """A valid curve from percentiles given as {probability: value}, e.g. {0.1: 31.5}."""
+) -> tuple[float, float]:
+    """Center and scale from percentiles given as {probability: value}, e.g. {0.1: 31.5}."""
     pairs = sorted(percentiles.items())
     if len(pairs) < 2:
         raise ValueError("a curve needs at least two percentiles")
@@ -75,8 +75,14 @@ def curve_from_percentiles(
     usable = [(p, x) for p, v in pairs if (x := place(question, v)) is not None]
     if len(usable) < 2:
         raise ValueError("fewer than two percentiles fall on the question's scale")
-    center, scale = fit([x for _, x in usable], [p for p, _ in usable])
-    return smooth_curve(question, center, scale)
+    return fit([x for _, x in usable], [p for p, _ in usable])
+
+
+def curve_from_percentiles(
+    question: NumericQuestion, percentiles: Mapping[float, float]
+) -> list[float]:
+    """A valid curve from the same percentiles."""
+    return smooth_curve(question, *fit_percentiles(question, percentiles))
 
 
 def smooth_curve(question: NumericQuestion, center: float, scale: float) -> list[float]:

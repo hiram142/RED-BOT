@@ -1,0 +1,40 @@
+# The AI models that forecast. The bot asks each one once and averages their answers.
+#
+# To change a provider, change its lines here. Any provider with an OpenAI-style chat
+# API works. `key` is the name of the environment variable that holds the key: the key
+# itself never goes in a file.
+#
+# `input` and `output` are the most that a model can cost, in dollars per million tokens.
+# The bot keeps the worst case of each call aside before it starts, so a question never
+# goes over its limit. On OpenRouter, `max_price` refuses any provider that charges more.
+# Prices read on December 24, 2026.
+
+[[models]]
+name = "opus-5.6"
+model = "anthropic/claude-opus-5.6"
+url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+input = 4.4 # 4 and 20, or 10% more in some regions
+output = 22
+options.reasoning.effort = "medium"
+options.provider.max_price = { prompt = 4.4, completion = 22 }
+
+[[models]]
+name = "gemini-4-carbon"
+model = "google/gemini-4-carbon"
+url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+input = 4.4 # 4 and 20, or 10% more in some regions
+output = 22
+options.reasoning.effort = "medium"
+options.provider.max_price = { prompt = 4.4, completion = 22 }
+
+[[models]]
+name = "gpt-6.2-sol"
+model = "openai/gpt-6.2-sol"
+url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+input = 2.4 # 2 and 10, or 20% more in some regions
+output = 12
+options.reasoning.effort = "medium"
+options.provider.max_price = { prompt = 2.4, completion = 12 }

@@ -84,15 +84,19 @@ def _range_fields(
     if zero_point is not None:
         ratio = (high - zero_point) / (low - zero_point)
         places = (ratio**places - 1) / (ratio - 1)
+    edges = (low + (high - low) * places).tolist()
+    whole = [low, high]
+    if kind == "discrete":  # people see the middle of the first and the last bucket
+        whole = [sum(edges[:2]) / 2, sum(edges[-2:]) / 2]
     ends = {"open_lower_bound": open_low, "open_upper_bound": open_high}
     size = {"inbound_outcome_count": outcomes}
     scaling = {
         "range_min": low,
         "range_max": high,
-        "nominal_min": low,
-        "nominal_max": high,
+        "nominal_min": whole[0],
+        "nominal_max": whole[1],
         "zero_point": zero_point,
-        "continuous_range": (low + (high - low) * places).tolist(),
+        "continuous_range": edges,
     }
     return {**ends, **size, "unit": "units", "scaling": {**scaling, **ends, **size}}
 

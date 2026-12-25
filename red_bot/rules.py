@@ -11,6 +11,9 @@ ALLOWED_TOURNAMENTS = frozenset({TEST_AREA})
 
 QUESTION_TYPES = ("binary", "multiple_choice", "numeric", "discrete")
 
+MOST_PER_QUESTION = 0.75  # dollars, for everything that one question needs
+MOST_TOKENS = 9000  # in one answer, with the model's reasoning
+
 
 class NotAllowed(RuntimeError):
     """The run asked for something that the team has not approved."""

@@ -89,20 +89,13 @@ class Site(MetaculusClient):
             for private in ("true", "false")
         )
 
-    def has_my_forecast(
-        self, question: MetaculusQuestion, payload: Payload, read_again: bool = True
-    ) -> bool:
-        """Whether the forecast that the site keeps for this question is this one.
-
-        With read_again=False, it looks at what the list of questions already said.
-        """
-        if not read_again:
-            return _same(_active_forecast(question), _as_stored(question, payload))
+    def has_my_forecast(self, question: MetaculusQuestion, payload: Payload) -> bool:
+        """Whether the forecast that the site keeps for this question is this one."""
         found = self.get_question_by_post_id(
             question.id_of_post, group_question_mode="unpack_subquestions"
         )
         return any(
-            _same(_active_forecast(other), _as_stored(question, payload))
+            _same(active_forecast(other), _as_stored(question, payload))
             for other in (found if isinstance(found, list) else [found])
             if other.id_of_question == question.id_of_question
         )
@@ -119,14 +112,14 @@ class Site(MetaculusClient):
         return response.json()
 
 
-def _active_forecast(question: MetaculusQuestion) -> list[float | None] | None:
+def active_forecast(question: MetaculusQuestion) -> list[float | None] | None:
     """My forecast, as the site returned it with the question.
 
     None if there is none, or if it ended: a withdrawn forecast stays in the
-    history, but it no longer scores.
+    history, but it no longer scores. The site always says it, even when there is
+    none. If it ever stops, this fails, and the bot does not forecast blindly.
     """
-    mine = question.api_json["question"].get("my_forecasts") or {}
-    latest = mine.get("latest") or {}
+    latest = question.api_json["question"]["my_forecasts"]["latest"] or {}
     end = latest.get("end_time")
     ended = end is not None and end <= time.time()
     return None if ended else latest.get("forecast_values")

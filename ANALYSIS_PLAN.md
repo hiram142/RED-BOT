@@ -108,8 +108,8 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 | Models | Claude Opus 5.6, Gemini 4 Carbon and GPT-6.2 Sol |
 | Answers | One per model and question, of at most 9,000 output tokens, reasoning included |
 | Reasoning effort | Medium for Claude Opus 5.6; not decided for the other two |
-| Failed model | Its answer was cut off or does not give a valid curve |
-| Curve of each model | A Student-t with 4 degrees of freedom fitted to its percentiles, with a scale of at least 0.001 range widths |
+| Failed model | It gave no complete answer, or its answer gives no valid curve with a center at most 10 range widths away |
+| Curve of each model | A Student-t with 4 degrees of freedom fitted to its 10, 20, 40, 60, 80 and 90% percentiles, with a scale of at least 0.001 range widths |
 | Weights | The same for every model, and 1/4 for the motor |
 
 The script that computes the result is [`analyze.py`](analyze.py). The frozen version of the plan and of the script will have its own tag in this repository.

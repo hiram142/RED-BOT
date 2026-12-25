@@ -1,13 +1,16 @@
 """The record of a forecast: one line at the end of the bot's comment on a question.
 
 It has the numbers that rebuild the two forecasts of the season's experiment, with
-the motor and without it. In phase 2 the bot will make its forecast from the record,
-so the two cannot differ. The analysis of the season reads only these lines.
+the motor and without it. The bot makes its forecast from the record, so the two
+cannot differ. The analysis of the season reads only these lines.
 """
 
 import json
+import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from forecasting_tools.data_models.questions import NumericQuestion
 
@@ -31,6 +34,18 @@ class Record:
         curves = [smooth_curve(question, *fit) for fit in self.models.values() if fit]
         used = isinstance(self.motor, Predictive)
         return pair(curves, motor_curve(self.motor, question) if used else None)
+
+
+def code_version() -> str:
+    """The commit that is running. GitHub says it; on a computer, git knows it."""
+    if commit := os.environ.get("GITHUB_SHA"):
+        return commit[:7]
+    command = ["git", "-C", str(Path(__file__).parent), "rev-parse", "HEAD"]
+    try:
+        found = subprocess.run(command, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):  # no git, or a loose copy
+        return "unknown"
+    return found.stdout[:7]
 
 
 def series_name(source: str, unit: str) -> str:
