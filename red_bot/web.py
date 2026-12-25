@@ -286,16 +286,15 @@ def _decode(body: bytes, charset: str | None) -> str:
 # ------------------------------------------------------------- only public addresses
 
 
+# All the public IPv6 addresses are in here today. Outside of it, some are private, and
+# others carry an older address inside, which can be private too.
+IPV6 = ipaddress.ip_network("2000::/3")
+
+
 def is_public(address: str) -> bool:
-    ip = ipaddress.ip_address(address.partition("%")[0])
-    if isinstance(ip, ipaddress.IPv6Address):
-        # Some of these carry an older address inside, and the network may use that one.
-        inside = ip.ipv4_mapped or ip.sixtofour or (ip.teredo and ip.teredo[1])
-        if ip in ipaddress.ip_network("64:ff9b::/96"):
-            inside = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
-        if inside:
-            return is_public(str(inside))
-    return ip.is_global and not ip.is_multicast
+    ip = ipaddress.ip_address(address)
+    known = ip.version == 4 or ip in IPV6
+    return known and ip.is_global and not ip.is_multicast
 
 
 def _connect(host: str, port: int, timeout: float) -> socket.socket:

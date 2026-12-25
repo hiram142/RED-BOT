@@ -19,7 +19,7 @@ MOST_TOKENS = 9000  # in one answer, with the model's reasoning
 # first three do not allow programs like this one, and the team has not read the others.
 CLOSED_SITES = (
     "yahoo.com",
-    "fred.stlouisfed.org",
+    "stlouisfed.org",  # FRED, ALFRED and their API
     "kalshi.com",
     "polymarket.com",
     "manifold.markets",

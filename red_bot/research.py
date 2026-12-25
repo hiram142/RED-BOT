@@ -153,9 +153,12 @@ def _add_series(
 
 def links(question: MetaculusQuestion) -> list[str]:
     """The web addresses in the rules of a question, in the order they appear."""
-    texts = [question.resolution_criteria, question.fine_print]
-    found = [link for text in texts for link in _links(text or "")]
+    found = [link for text in _rules(question) for link in _links(text)]
     return [link for link in dict.fromkeys(found) if _is_source(link)]
+
+
+def _rules(question: MetaculusQuestion) -> list[str]:
+    return [question.resolution_criteria or "", question.fine_print or ""]
 
 
 def _is_source(link: str) -> bool:
@@ -234,7 +237,7 @@ def _title(question: MetaculusQuestion) -> str:
 def excerpt(document: Document, question: MetaculusQuestion, most: int) -> str:
     """The title of a page and its best parts, in their order, in some bytes at most."""
     title = words(_title(question))
-    rules = words(f"{question.resolution_criteria} {question.fine_print}") | title
+    rules = title.union(*(words(text) for text in _rules(question)))
     pieces = _pieces(document, rules)
     found = [words(piece) & rules for piece in pieces]
     # A word that is everywhere on the page does not help to choose.

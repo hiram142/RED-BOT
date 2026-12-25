@@ -34,11 +34,12 @@ EMPTY = frozenset("area base br col embed hr img input link meta source wbr".spl
 NUMBER = re.compile(r"[-+−]?[$€£¥]?[\d.,]*\d%?")
 # They say nothing about what a text is about.
 COMMON = frozenset(
-    "a about after all an and any are as at be been by can data date day do does each "
-    "end for from had has have how if in into is it its latest many may month more most "
-    "much new no not number of on one only or other our per report reported result see "
-    "since than that the their them there these they this time to total up update us use "
-    "value was were what when where which who will with would year you your".split()
+    "a about according after all an and any are as at be been by can data date day do "
+    "does each end for from had has have how if in into is it its latest many may month "
+    "more most much new no not number of on one only or other our per report reported "
+    "result see since than that the their them there these they this time to total up "
+    "update us use value was were what when where which who will with would year you "
+    "your".split()
 )
 
 

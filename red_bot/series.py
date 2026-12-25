@@ -1,8 +1,9 @@
 """Finds the public series that a question asks about, in the tables of its sources.
 
 It never guesses. A question can ask for something that is not one value of a series, a
-date can be read in two ways, and two columns can look right. Then there is no series,
-and the reason is a fixed phrase, safe for a public log.
+date can be read in two ways, two columns can look right, and a table can be about a
+similar thing or have another unit. Then there is no series, and the reason is a fixed
+phrase, safe for a public log.
 """
 
 import re
@@ -23,9 +24,10 @@ from red_bot.pages import Table, words
 OTHER = "the question asks for something else than one value of a series"
 NO_TABLE = "no table has 13 values with their dates"
 NO_DATE = "the question's date does not fit the dates of any table"
-UNRELATED = "no table says that it is about the question"
 SEVERAL = "more than one column could be the right one"
-REASONS = (OTHER, NO_TABLE, NO_DATE, UNRELATED, SEVERAL)
+UNRELATED = "no table is clearly about the question"
+OTHER_UNIT = "the table has another unit"
+REASONS = (OTHER, NO_TABLE, NO_DATE, SEVERAL, UNRELATED, OTHER_UNIT)
 
 # Words of a title that ask for something else than one value of a series: the highest
 # or the lowest one, a change, a difference, or what piles up until a date.
@@ -33,10 +35,47 @@ NOT_ONE_VALUE = re.compile(
     r"\b(highest|lowest|maximum|minimum|max|min|peak|record|range|chang\w+|increas\w+|"
     r"decreas\w+|differ\w*|gains?|loss|losses|rise|rises|fall|falls|drops?|grow\w*|"
     r"exceed\w*|outperform\w*|returns?|adds?|added|more|less|fewer|than|between|minus|"
-    r"versus|vs|spread|gap|margin|lead|ratio|sum|combined|cumulative|before|until|"
-    r"through|since|compared|week of|days|times)\b",
+    r"versus|vs|(?<!adjusted )spread|gap|margin|lead|ratio|sum|combined|cumulative|"
+    r"before|until|through|since|compared|week of|days|times)\b",
     re.IGNORECASE,
 )
+
+# A column can have these words in its name although the question does not say them.
+GENERAL = frozenset("amount close last level observation price".split())
+# But these make it another series, unless the question says them too.
+ANOTHER = re.compile(
+    r"\b(core|real(?!.time)|nominal|(?:un)?adjusted|average|mean|median|chang\w+|"
+    r"growth|monthly|annual\w*|yearly|[ymq][/o][ymq]|ratio|futures|forecasts?|"
+    r"projec\w+|estimat\w+|cumulative|previous|revised)\b",
+    re.IGNORECASE,
+)
+
+SPANS = {
+    "year": "y|yrs?|years?",
+    "month": "m|mos?|months?",
+    "week": "w|wks?|weeks?",
+    "day": "d|days?",
+}
+LENGTH = rf"\d+({'|'.join(SPANS)})"
+
+# If the question and the table say a unit, it must be the same.
+UNITS = {
+    "percent": r"%|\bper ?cent|\bpct\b",
+    "basis points": r"\bbasis points?\b|\bbps?\b",
+    "dollars": r"\$|\busd\b|\bdollars?\b",
+    "euros": r"€|\beur\b|\beuros?\b",
+    "pounds": r"£|\bgbp\b|\bsterling\b",
+    "yen": r"¥|\bjpy\b|\byen\b",
+    "yuan": r"\bcny\b|\brmb\b|\byuan\b",
+    "pesos": r"\bmxn\b|\bpesos?\b",
+}
+# These must be in both or in none of them.
+SIZES = {
+    "thousand": r"\bthousands?\b|\b000s\b",
+    "million": r"\bmillions?\b|\bmn\b",
+    "billion": r"\bbillions?\b|\bbn\b",
+    "trillion": r"\btrillions?\b|\btn\b",
+}
 
 # What a value measures, by the words of the question. The first one that fits counts.
 KINDS = (
@@ -91,6 +130,7 @@ class _Column:
     url: str
     about: str  # the titles of its page and its table
     name: str
+    signs: str  # the ones in its cells, such as $ and %
     period: Period
     dates: tuple[date, ...]  # from the oldest one
     values: tuple[float, ...]
@@ -107,6 +147,7 @@ def find(
     It leaves out the values from `today` on, because they are not final yet.
     """
     title = f"{question.question_text} ({question.group_question_option or ''})"
+    unit = question.unit_of_measure or ""
     if NOT_ONE_VALUE.search(title):
         return OTHER
     columns = [
@@ -117,38 +158,84 @@ def find(
     ]
     if not columns:
         return NO_TABLE
-    asked = moments(title)
-    targets = {c: target for c in columns if (target := _target(c, asked))}
+    dates = moments(title)
+    targets = {c: target for c in columns if (target := _target(c, dates))}
     if not targets:
         return NO_DATE
 
     # "What will X close at?" has all the words of "Close", but not those of "Adj Close".
     # If the title names no column, there must be only one.
-    about = _plain(title)
-    named = {c: len(_plain(c.name)) for c in targets if _plain(c.name) <= about}
-    most = max(named.values(), default=0)
-    best = [c for c in targets if not most or named.get(c) == most]
-    # The same table can be in two pages.
+    asked = _plain(f"{_without_dates(title)} {unit}")
+    names = {column: _plain(_without_units(column.name)) for column in targets}
+    most = max((len(name) for name in names.values() if name <= asked), default=0)
+    best = [
+        column
+        for column, name in names.items()
+        if not most or (name <= asked and len(name) == most)
+    ]
+    # The same series can be in two pages, and one of them can start earlier.
     if len({(c.dates[-VALUES:], c.values[-VALUES:]) for c in best}) > 1:
         return SEVERAL
-    column = best[0]
-    shared = about & _plain(f"{column.name} {column.about}")
-    if all(word.isdigit() for word in shared):
+    column = max(best, key=lambda column: len(column.dates))
+    if names[column] - asked - GENERAL or not _is_about(column, question, title):
         return UNRELATED
+    if not _has_the_unit(column, f"{title} {unit}"):
+        return OTHER_UNIT
     return Found(_series(question, title, column), targets[column])
 
 
 def _plain(text: str) -> set[str]:
-    return {re.sub("^clos(e|es|ed|ing)$", "close", word) for word in words(text)}
+    """The words of a text. "10-year", "10 Yr" and "10Y" are the same one."""
+    for span, ways in SPANS.items():
+        way = rf"(?<![\w.])(\d+)[- ]?(?:{ways})\b"
+        text = re.sub(way, rf" \1{span} ", text, flags=re.IGNORECASE)
+    found = words(text) | set(re.findall(r"(?<![\w.,])\d(?![\w.,])", text))
+    return {re.sub("^clos(e|es|ed|ing)$", "close", word) for word in found}
+
+
+def _is_about(column: _Column, question: NumericQuestion, title: str) -> bool:
+    """Whether a column measures what the question asks, by what its page says."""
+    said = f"{column.name} {column.about}"
+    rules = f"{title} {question.resolution_criteria} {question.fine_print}"
+    if _measures(said) - _measures(rules):
+        return False
+    # More than half of the words of the title, without its date. A file has no title,
+    # so the words of its address also count.
+    wanted = _plain(_without_dates(title))
+    return 2 * len(wanted & _plain(f"{said} {column.url}")) > len(wanted)
+
+
+def _measures(text: str) -> set[str]:
+    """The words that tell a series from a similar one, such as "core" or "12-month"."""
+    found = {word.lower() for word in ANOTHER.findall(text)}
+    return found | {word for word in _plain(text) if re.fullmatch(LENGTH, word)}
+
+
+def _without_units(name: str) -> str:
+    for unit in (*UNITS.values(), *SIZES.values()):
+        name = re.sub(unit, " ", name, flags=re.IGNORECASE)
+    return name
+
+
+def _has_the_unit(column: _Column, asked: str) -> bool:
+    said = f"{column.name} {column.about} {column.signs}"
+    units = _named(UNITS, asked)
+    same = not units or _named(UNITS, said) <= units
+    return same and _named(SIZES, said) == _named(SIZES, asked)
+
+
+def _named(signs: dict[str, str], text: str) -> set[str]:
+    found = (name for name, sign in signs.items() if re.search(sign, text, re.I))
+    return set(found)
 
 
 def _series(question: NumericQuestion, title: str, column: _Column) -> Series:
-    text = f"{title} {question.unit_of_measure or ''} {column.name}"
+    text = f"{title} {question.unit_of_measure or ''} {column.name} {column.signs}"
     fits = (kind for kind, sign in KINDS if re.search(sign, text, re.IGNORECASE))
     return Series(
         dates=column.dates,
         values=column.values,
-        unit=question.unit_of_measure or _unit(column.name, title),
+        unit=question.unit_of_measure or _unit(column, title),
         source=f"{column.url} {column.name}".strip(),
         kind=next(fits, Kind.OTHER),
         seasonal=bool(SEASONAL.search(f"{title} {column.name} {column.about}"))
@@ -156,9 +243,9 @@ def _series(question: NumericQuestion, title: str, column: _Column) -> Series:
     )
 
 
-def _unit(name: str, title: str) -> str:
+def _unit(column: _Column, title: str) -> str:
     """The unit of a column, such as "Price (USD)", if the question does not say it."""
-    if said := re.search(r"\(([^()]+)\)|[%$€£]", name):
+    if said := re.search(r"\(([^()]+)\)|[%$€£¥]", f"{column.name} {column.signs}"):
         return said[1] or said[0]
     return "points" if re.search(r"\bindex\b", title, re.IGNORECASE) else ""
 
@@ -238,6 +325,12 @@ def moments(title: str) -> dict[Period, set[date]]:
     return {} if re.search(rf"\b(?=[A-Z])(?i:{NAME})\b", title) else found
 
 
+def _without_dates(title: str) -> str:
+    for _, pattern in IN_TITLES:
+        title = pattern.sub(" ", title)
+    return title
+
+
 def _date(match: re.Match) -> date | None:
     """The first day of what a match names."""
     parts = defaultdict(lambda: None, match.groupdict())
@@ -305,6 +398,7 @@ NUMBER = re.compile(
     r"([-+−]?)\s*[$€£¥]?\s*((?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:e[-+]?\d+)?)\s*%?",
     re.IGNORECASE,
 )
+SIGN = re.compile(r"[$€£¥%]")
 NOTHING = frozenset(["", "-", "–", "—", ".", "n/a", "na", "nan", "null", "none"])
 
 
@@ -326,7 +420,8 @@ def _columns(source: Source, table: Table, today: date) -> Iterator[_Column]:
         if len(known) >= VALUES:
             days, values = zip(*sorted(known))
             about = f"{source.title} {table.title}"
-            yield _Column(source.url, about, name, period, days, values)
+            signs = " ".join(sorted(set(SIGN.findall(" ".join(column)))))
+            yield _Column(source.url, about, name, signs, period, days, values)
 
 
 def dates_of(table: Table) -> tuple[int, Period, list[date | None]] | None:

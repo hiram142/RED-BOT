@@ -5,9 +5,21 @@ from pathlib import Path
 
 import pytest
 
-from red_bot import analysis, curves, models, motor, prompts, rules
+from red_bot import (
+    analysis,
+    curves,
+    models,
+    motor,
+    prompts,
+    research,
+    rules,
+    series,
+    web,
+)
 
-PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
+ROOT = Path(__file__).parent.parent
+PLAN = (ROOT / "ANALYSIS_PLAN.md").read_text("utf-8")
+README = (ROOT / "README.md").read_text("utf-8")
 
 
 @pytest.mark.parametrize(
@@ -32,6 +44,9 @@ PLAN = (Path(__file__).parent.parent / "ANALYSIS_PLAN.md").read_text("utf-8")
         f"we resample the questions {analysis.RESAMPLES:,} times with replacement",
         f"NumPy's `default_rng({analysis.SEED})`",
         "percentiles {} and {} of the averages".format(*analysis.ENDS),
+        f"At most {research.MOST_PAGES} pages per question, the ones that its rules cite",
+        f"at most {research.MOST_TEXT:,} bytes of their text",
+        f"a correlation over {series.REPEATS}",
     ],
 )
 def test_the_plan_has_the_numbers_of_the_code(words):
@@ -44,11 +59,15 @@ def test_the_plan_has_the_reasoning_effort_of_the_models():
     assert "| Reasoning effort | Medium for the three models." in PLAN
 
 
+def test_the_readme_has_the_limits_of_a_page():
+    assert f"more than {web.PATIENCE} seconds" in README
+    assert f"more than {web.MOST_BYTES / 1e6:.0f} MB" in README
+
+
 def test_the_readme_has_the_limits_of_money():
-    readme = (Path(__file__).parent.parent / "README.md").read_text("utf-8")
-    assert readme.count(f"at most {rules.MOST_PER_QUESTION} dollars") == 2
+    assert README.count(f"at most {rules.MOST_PER_QUESTION} dollars") == 2
     assert rules.MOST_TRIES == 6
-    assert "At most six runs can try the same question." in readme
+    assert "At most six runs can try the same question." in README
 
 
 def test_the_plan_names_the_kinds_of_series_that_use_logarithms():
