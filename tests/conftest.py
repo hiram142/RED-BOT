@@ -1,7 +1,9 @@
 import pytest
+from fake_models import KEY, FakeModels
 from fake_site import TOKEN, FakeSite, conditional, post
 
 import main
+from red_bot.models import Model
 
 
 def typical_posts() -> list[dict]:
@@ -37,3 +39,19 @@ def start(monkeypatch):
     for server in servers:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """A fake provider, with its key in the environment."""
+    monkeypatch.setenv("FAKE_KEY", KEY)
+    fake = FakeModels()
+    yield fake
+    fake.close()
+
+
+@pytest.fixture
+def three(provider) -> list[Model]:
+    """Three models of the fake provider: 4 and 20 dollars per million tokens."""
+    names = ("one", "two", "three")
+    return [Model(n, f"maker/{n}", provider.url, "FAKE_KEY", 4, 20) for n in names]
