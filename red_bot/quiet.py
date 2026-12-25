@@ -2,7 +2,8 @@
 
 The library writes forecasts and server replies to its own logs and errors.
 Here its messages are counted but not shown, and errors are reduced to their
-type and HTTP status.
+type and HTTP status. RED-BOT's own warnings are written to be public, so they are
+shown whole.
 """
 
 import logging
@@ -17,8 +18,12 @@ class Hidden(logging.Handler):
         super().__init__(logging.WARNING)
         self.count: Counter[str] = Counter()
         self.unreadable: list[str] = []
+        self.own: list[str] = []
 
     def emit(self, record: logging.LogRecord) -> None:
+        if record.name.startswith("red_bot."):
+            self.own.append(record.getMessage())
+            return
         # The library drops a question that it cannot read and only says so here.
         lost = re.match(r"Error processing post ID (\d+: \w+)", record.getMessage())
         if lost:

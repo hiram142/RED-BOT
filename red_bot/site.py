@@ -1,6 +1,7 @@
 """Everything RED-BOT says to Metaculus goes through this class."""
 
 import asyncio
+import logging
 import time
 from typing import Any
 
@@ -16,6 +17,7 @@ from red_bot.forecasts import Payload
 from red_bot.rules import require_allowed
 
 API_URL = "https://www.metaculus.com/api"
+logger = logging.getLogger(__name__)
 
 
 class Site(MetaculusClient):
@@ -51,9 +53,11 @@ class Site(MetaculusClient):
             try:
                 page = self._open_page(tournament, start=len(posts))
             except requests.RequestException:
-                if found:  # better to go on with these than to lose the whole run
-                    return list(found.values())
-                raise
+                if not found:
+                    raise
+                # Better to go on with these than to lose the whole run.
+                logger.warning("the list of open questions is not complete")
+                return list(found.values())
             new = {q.id_of_question: q for q in page if q.id_of_question not in found}
             if not new:
                 return list(found.values())

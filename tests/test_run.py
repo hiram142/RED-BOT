@@ -224,17 +224,29 @@ def test_finds_the_types_that_only_appear_on_the_second_page(start, capsys):
     assert "ready: 4 of 4" in out
 
 
-def test_a_page_that_fails_leaves_a_note(start, capsys):
+@pytest.mark.parametrize("status", [404, 500, None], ids=["404", "500", "cut off"])
+def test_a_page_that_fails_leaves_a_note(start, capsys, status):
     site, bot = start()
     answer = site.get
 
     def get(path, query):
-        later = path == "posts" and query["offset"] != ["0"]
-        return (404, {}) if later else answer(path, query)
+        if path != "posts" or query["offset"] == ["0"]:
+            return answer(path, query)
+        if status is None:
+            raise ConnectionResetError
+        return status, {}
 
     site.get = get
     assert bot("--publish") == 0
-    assert "note  1 hidden warning in forecasting_tools" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "note  the list of open questions is not complete" in out
+    assert "published: 4 of 4" in out
+
+
+def test_a_complete_list_leaves_no_note(start, capsys):
+    _, bot = start()
+    assert bot("--publish") == 0
+    assert "note" not in capsys.readouterr().out
 
 
 def test_an_unreadable_question_is_reported(start, capsys):
