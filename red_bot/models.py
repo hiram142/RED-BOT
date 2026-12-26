@@ -163,8 +163,10 @@ def _call(
         status, wait, body = _send(model, prompt, deadline)
     except requests.RequestException:  # the model may have written all its answer
         return Reply(problem=NO_CONNECTION, cost=model.most(size)), 0.0
-    if status != 200:  # it comes before the model writes anything
-        cost = model.reading(size) + model.fee if status >= 500 else 0.0
+    if status != 200:
+        # It comes before the model writes anything, but a tool can fail after it did.
+        most = model.most(size) if model.fee else model.reading(size)
+        cost = most if status >= 500 else 0.0
         reply = Reply(problem=REFUSED.format(status=status), cost=cost)
         return reply, wait if status in PASSING else None
     return _read(model, size, body)

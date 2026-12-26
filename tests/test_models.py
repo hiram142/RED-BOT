@@ -326,8 +326,9 @@ def test_the_fee_is_part_of_the_worst_case(one, provider):
     for reply in (hangs_up, sends(b"not json"), says("Text", usage={})):
         got = asked(model, reply, provider=provider, budget=Budget(MOST + 0.007))
         assert got.cost == pytest.approx(MOST + 0.007)
+    # A tool can fail after the model wrote something.
     got = asked(model, refuses(500), refuses(400), provider=provider)
-    assert got.cost == pytest.approx(0.004 + 0.007)
+    assert got.cost == pytest.approx(MOST + 0.007)
     assert asked(model, refuses(400), provider=provider).cost == 0
 
 

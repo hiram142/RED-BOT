@@ -296,7 +296,10 @@ def test_without_the_usage_the_worst_case_counts(search, helper):
 
 
 def test_an_error_of_the_provider_can_cost_the_search(search, helper):
-    assert search(refuses(500), *[refuses(400)]).cost > helper.fee
+    words, most = "x" * LONGEST_WORDS, WebSearch(helper).most
+    for problem in (refuses(500), hangs_up, sends(b"<html>")):
+        look = search(problem, refuses(400), words=words)
+        assert 0.95 * most < look.cost <= most
     assert search(refuses(400)).cost == 0
 
 
