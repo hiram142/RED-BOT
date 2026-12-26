@@ -8,7 +8,6 @@ Problems are fixed phrases without the words of AskNews, because run logs are pu
 """
 
 import json
-import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +18,7 @@ import requests
 from urllib3.exceptions import HTTPError
 
 from red_bot.models import PASSING, seconds
+from red_bot.quotes import is_link, one_line
 
 URL = "https://api.asknews.app"
 KEY = "ASKNEWS_API_KEY"  # the environment variable that holds the key, never the key
@@ -66,7 +66,7 @@ class AskNews:
         """The articles of the last hours that have to do with some words, best first."""
         deadline = time.monotonic() + PATIENCE
         asked = {
-            "query": _one_line(words, LONGEST_WORDS, end=""),
+            "query": one_line(words, LONGEST_WORDS, end=""),
             "hours_back": hours,
             "method": "both",  # by the words and by the meaning
             "n_articles": MOST_ARTICLES,
@@ -147,23 +147,9 @@ def _article(entry: Any) -> Article | None:
     points = entry.get("key_points") or entry.get("summary")
     if isinstance(points, list):
         points = " ".join(map(str, points))
-    title = _one_line(entry.get("eng_title") or entry.get("title"), LONGEST_TITLE)
-    text = _one_line(points, LONGEST_TEXT)
-    if not (title and text and _is_link(link)):
+    title = one_line(entry.get("eng_title") or entry.get("title"), LONGEST_TITLE)
+    text = one_line(points, LONGEST_TEXT)
+    if not (title and text and is_link(link, LONGEST_LINK)):
         return None
     source = entry.get("source_id") or entry.get("domain_url")
-    return Article(day, _one_line(source, LONGEST_SOURCE), title, text, link)
-
-
-def _is_link(link: Any) -> bool:
-    """It goes in a comment between < and >, so it cannot have any of them."""
-    fits = isinstance(link, str) and len(link) <= LONGEST_LINK
-    return fits and bool(re.fullmatch(r"https?://[^\s<>]+", link))
-
-
-def _one_line(text: Any, most: int, end: str = " [...]") -> str:
-    """A text without line breaks of any kind. If it is too long, it loses some words."""
-    text = " ".join(str(text or "").split())
-    if len(text) <= most:
-        return text
-    return text[: most - len(end)].rsplit(" ", 1)[0] + end
+    return Article(day, one_line(source, LONGEST_SOURCE), title, text, link)
