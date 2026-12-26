@@ -7,9 +7,11 @@ import pytest
 
 from red_bot import (
     analysis,
+    asknews,
     curves,
     models,
     motor,
+    news,
     prompts,
     research,
     rules,
@@ -46,6 +48,9 @@ README = (ROOT / "README.md").read_text("utf-8")
         "percentiles {} and {} of the averages".format(*analysis.ENDS),
         f"At most {research.MOST_PAGES} pages per question, the ones that its rules cite",
         f"at most {research.MOST_TEXT:,} bytes of their text",
+        f"the last {asknews.RECENT} hours with the title of the question",
+        f"the last {asknews.ARCHIVE // 24} days with words that",
+        f"at most {news.MOST_NEWS:,} bytes of them",
         f"a correlation over {series.REPEATS}",
     ],
 )
@@ -57,6 +62,11 @@ def test_the_plan_has_the_reasoning_effort_of_the_models():
     efforts = [model.options["reasoning"]["effort"] for model in models.load()]
     assert efforts == ["medium"] * 3
     assert "| Reasoning effort | Medium for the three models." in PLAN
+
+
+def test_the_readme_has_the_credits_of_a_question():
+    assert sum(asknews.CREDITS.values()) == 6
+    assert "Each question spends six of the credits" in README
 
 
 def test_the_readme_has_the_limits_of_a_page():

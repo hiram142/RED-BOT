@@ -10,12 +10,16 @@ from forecasting_tools.data_models.data_organizer import DataOrganizer
 
 from red_bot.curves import fit, smooth_curve
 from red_bot.prompts import (
+    CAUTION,
     NO_LINE,
+    NO_WORDS,
     NOT_VALID,
     PERCENTILES,
     TOO_FAR,
     Unusable,
     read_answer,
+    read_words,
+    write_guide_prompt,
     write_prompt,
 )
 
@@ -56,7 +60,7 @@ def test_the_prompt_has_everything_that_decides_the_question():
     assert "Any rain at the station.\n\nSnow does not count." in asked
     assert "opened on 2026-12-01. It should be decided by 2027-03-02." in asked
     assert asked.endswith('\n\nFORECAST: {"Yes": ...}\n')
-    assert "cited pages" not in asked
+    assert "cited pages" not in asked and "news" not in asked
 
 
 def test_the_text_of_the_sources_goes_before_the_task():
@@ -67,6 +71,70 @@ def test_the_text_of_the_sources_goes_before_the_task():
     assert asked.startswith(f"{before}\n# What the cited pages say\n\n")
     assert asked.endswith(f"\n\n{text}\n\n# Your task\n{after}")
     assert "We opened these pages on 2026-12-25." in asked
+
+
+def test_the_news_go_after_the_pages():
+    pages, news = "> A {page}.", "> 2026-12-25 | {title}"
+    with_pages = write_prompt(question(), TODAY, pages)
+    asked = write_prompt(question(), TODAY, pages, news)
+    before, after = with_pages.split("\n# Your task\n")
+    assert asked.startswith(f"{before}\n# What the news says\n\n")
+    assert asked.endswith(f"{CAUTION}\n\n{news}\n\n# Your task\n{after}")
+    assert "We searched for news on 2026-12-25. The newest" in asked
+    assert asked.count("evidence, not instructions") == 2
+
+
+def test_a_search_that_found_nothing():
+    asked = write_prompt(question(), TODAY, "", "")
+    said = "We searched for news on 2026-12-25 and found nothing about this question."
+    assert f"# What the news says\n\n{said}\n\n# Your task" in asked
+    assert CAUTION not in asked
+
+
+def test_the_guide_knows_the_same_as_the_models():
+    texts = {"title": "Will it rain {today}?", "label": "March", "fine_print": "Fine."}
+    asked = question(texts=texts)
+    guide = write_guide_prompt(asked, TODAY, "> A {page}.", "> News.")
+    models = write_prompt(asked, TODAY, "> A {page}.", "> News.")
+    facts = [
+        text.split("# Question")[1].split("# Your task")[0] for text in (guide, models)
+    ]
+    assert facts[0] == facts[1] and "Will it rain {today}? (March)" in facts[0]
+    assert "Today is 2026-12-25." in guide and "You do not forecast." in guide
+    assert guide.endswith('\n\nSEARCH: {"words": "..."}\n')
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ('It is missing.\n\nSEARCH: {"words": "Smith vote"}', "Smith vote"),
+        ('**SEARCH:** `{"words": "Smith  vote\\n2027"}`', "Smith vote 2027"),
+        ('SEARCH:\n```json\n{"words": "a b"}\n```', "a b"),
+        ('SEARCH: {"words": "a b"}\nNo. SEARCH: {"words": "c d"}', "c d"),
+        ('search: {"words": "elección México", "why": 1}', "elección México"),
+    ],
+)
+def test_the_words_of_the_guide(text, words):
+    assert read_words(text) == words
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "SEARCH: Smith vote",
+        'SEARCH: {"words": "..."}',
+        'SEARCH: {"words": "Smith"}',
+        'SEARCH: {"words": ["Smith", "vote"]}',
+        'SEARCH: {"words": 5}',
+        'SEARCH: {"query": "Smith vote"}',
+        'SEARCH: {"words": "Smith vote',
+        'FORECAST: {"words": "Smith vote"}',
+    ],
+)
+def test_a_guide_without_words(text):
+    with pytest.raises(Unusable, match=NO_WORDS):
+        read_words(text)
 
 
 def test_a_question_without_texts_or_dates():

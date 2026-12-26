@@ -18,7 +18,7 @@ from forecasting_tools.data_models.questions import (
 )
 
 from red_bot.forecasts import Forecast, Payload
-from red_bot.models import Budget, Model, Reply, ask
+from red_bot.models import Budget, Model, Reply, ask, note
 from red_bot.motor import Predictive
 from red_bot.prompts import Unusable, View, read_answer, write_prompt
 from red_bot.record import Record, code_version, write
@@ -39,11 +39,19 @@ MOTOR = (
 SOURCES = "Before it asked them, the bot read these pages, which the question cites:\n"
 
 Reader = Callable[[MetaculusQuestion], Study]
+Search = Callable[[MetaculusQuestion, Study, Sequence[Model], float], Study]
 
 
 def nothing(question: MetaculusQuestion) -> Study:
     """For a bot that does not read the sources of its questions."""
     return Study()
+
+
+def no_news(
+    question: MetaculusQuestion, found: Study, models: Sequence[Model], dollars: float
+) -> Study:
+    """For a bot that does not look for news."""
+    return found
 
 
 def least(
@@ -59,10 +67,11 @@ def forecast(
     models: Sequence[Model],
     dollars: float = MOST_PER_QUESTION,
     study: Reader = nothing,
+    search: Search = no_news,
 ) -> Forecast:
-    found = study(question)
+    found = search(question, study(question), models, dollars)
     prompt = _prompt(question, found)
-    budget = Budget(dollars)
+    budget = Budget(dollars - found.cost)
     with ThreadPoolExecutor(len(models)) as pool:
         replies = list(pool.map(lambda model: ask(model, prompt, budget), models))
 
@@ -73,9 +82,9 @@ def forecast(
                 views[model.name] = read_answer(question, reply.text)
             except Unusable as error:
                 replies[i] = replace(reply, problem=str(error))
-    said = (_note(m, r) for m, r in zip(models, replies, strict=True))
+    said = (note(m, r) for m, r in zip(models, replies, strict=True))
     notes = (*found.notes, *said)
-    cost = sum(reply.cost for reply in replies)
+    cost = found.cost + sum(reply.cost for reply in replies)
     if not views:
         return Forecast(None, notes=notes, cost=cost)
 
@@ -91,7 +100,8 @@ def forecast(
 
 
 def _prompt(question: MetaculusQuestion, found: Study) -> str:
-    return write_prompt(question, datetime.now(UTC).date(), found.text)
+    today = datetime.now(UTC).date()
+    return write_prompt(question, today, found.text, found.news)
 
 
 def _average(question: MetaculusQuestion, views: list[View]) -> Payload:
@@ -101,11 +111,6 @@ def _average(question: MetaculusQuestion, views: list[View]) -> Payload:
     raised = {option: max(p, LEAST_OPTION) for option, p in means.items()}
     total = sum(raised.values())
     return {option: p / total for option, p in raised.items()}
-
-
-def _note(model: Model, reply: Reply) -> str:
-    said = reply.problem or "used"
-    return f"{model.name}: {said}, {reply.tokens} tokens, {reply.cost:.4f} dollars"
 
 
 def _comment(
@@ -122,6 +127,8 @@ def _comment(
         parts.append(MOTOR)
     if pages := [address for address, result in found.pages if result == READ]:
         parts.append(SOURCES + "".join(f"\n- <{address}>" for address in pages))
+    if found.story:
+        parts.append(found.story)
     for model, reply in zip(models, replies, strict=True):
         said = reply.text.strip()[-room:]
         if reply.problem is not None:
