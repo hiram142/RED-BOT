@@ -10,6 +10,7 @@ A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futur
 2. In **Settings → Secrets and variables → Actions**, add that token as a secret named `METACULUS_TOKEN`.
 3. In **Actions → Bot testing area**, press **Run workflow**. It reads and checks everything but sends nothing.
 4. Run it again with **Send the fixed forecasts** ticked to publish.
+5. To test the [notes about money](#ask-the-ai-models), tick **Instead, test the notes about money, for free**. A program on the same machine plays the part of the AI models, so nobody can charge anything. The test needs a yes or no question that a normal run does not pick, and it leaves that question without money for later runs.
 
 The last line of the run says how many question types worked. A question gets one forecast: a second run skips it, or sends a short comment if the first one was lost.
 
@@ -65,6 +66,7 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | File | What it does |
 |---|---|
 | `main.py` | Reads the options, runs the bot and prints the report |
+| `try_spending.py` | Tests the notes about money on the real site, with simulated models |
 | `red_bot/rules.py` | Which tournaments, question types and sites are allowed |
 | `red_bot/forecasts.py` | The fixed forecasts that check the connection |
 | `models.toml` | The AI models, their prices and their providers |
