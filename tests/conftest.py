@@ -1,6 +1,7 @@
 import pytest
 from fake_models import KEY, FakeModels
 from fake_site import TOKEN, FakeSite, conditional, post
+from fake_web import FakeWeb
 
 import main
 from red_bot.models import Model
@@ -56,6 +57,14 @@ def provider(monkeypatch):
 def three(provider) -> list[Model]:
     """Three models of the fake provider: 4 and 20 dollars per million tokens."""
     return [Model(n, f"maker/{n}", provider.url, "FAKE_KEY", 4, 20) for n in NAMES]
+
+
+@pytest.fixture
+def internet(monkeypatch):
+    """The whole web, on this computer."""
+    fake = FakeWeb(monkeypatch)
+    yield fake
+    fake.close()
 
 
 @pytest.fixture

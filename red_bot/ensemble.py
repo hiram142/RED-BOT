@@ -1,10 +1,11 @@
 """Asks several models about one question. The bot sends the average of what they say.
 
 One run of each model, all at the same time. A model that gives nothing to use is left
-out of the average, and the log and the comment say why.
+out of the average, and the log and the comment say why. If the question has a public
+series that passes the rules, the statistical motor joins the average.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -18,8 +19,10 @@ from forecasting_tools.data_models.questions import (
 
 from red_bot.forecasts import Forecast, Payload
 from red_bot.models import Budget, Model, Reply, ask
+from red_bot.motor import Predictive
 from red_bot.prompts import Unusable, View, read_answer, write_prompt
 from red_bot.record import Record, code_version, write
+from red_bot.research import READ, Study
 from red_bot.rules import MOST_PER_QUESTION
 
 # The least probability of an outcome, so that one bad misreading cannot cost too much.
@@ -29,10 +32,25 @@ LEAST_OPTION = 0.01
 
 LONGEST = 120_000  # characters of reasoning in a comment. The site takes 150,000
 
+MOTOR = (
+    "One quarter of it comes from a statistical curve, made from the past values of the "
+    "public series that the last line names."
+)
+SOURCES = "Before it asked them, the bot read these pages, which the question cites:\n"
 
-def least(question: MetaculusQuestion, models: Sequence[Model]) -> float:
+Reader = Callable[[MetaculusQuestion], Study]
+
+
+def nothing(question: MetaculusQuestion) -> Study:
+    """For a bot that does not read the sources of its questions."""
+    return Study()
+
+
+def least(
+    question: MetaculusQuestion, models: Sequence[Model], study: Reader = nothing
+) -> float:
     """The dollars that the bot needs to ask at least one model."""
-    prompt = _prompt(question)
+    prompt = _prompt(question, study(question))
     return min(model.most(prompt) for model in models)
 
 
@@ -40,8 +58,10 @@ def forecast(
     question: MetaculusQuestion,
     models: Sequence[Model],
     dollars: float = MOST_PER_QUESTION,
+    study: Reader = nothing,
 ) -> Forecast:
-    prompt = _prompt(question)
+    found = study(question)
+    prompt = _prompt(question, found)
     budget = Budget(dollars)
     with ThreadPoolExecutor(len(models)) as pool:
         replies = list(pool.map(lambda model: ask(model, prompt, budget), models))
@@ -53,24 +73,25 @@ def forecast(
                 views[model.name] = read_answer(question, reply.text)
             except Unusable as error:
                 replies[i] = replace(reply, problem=str(error))
-    notes = tuple(_note(m, r) for m, r in zip(models, replies, strict=True))
+    said = (_note(m, r) for m, r in zip(models, replies, strict=True))
+    notes = (*found.notes, *said)
     cost = sum(reply.cost for reply in replies)
     if not views:
         return Forecast(None, notes=notes, cost=cost)
 
     if isinstance(question, NumericQuestion):
         fits = {model.name: views.get(model.name) for model in models}
-        record = Record(code_version(), fits)
+        record = Record(code_version(), fits, found.motor, found.series, found.kind)
         payload = record.rebuild(question).sent
     else:
         record = None
         payload = _average(question, list(views.values()))
-    comment = _comment(models, replies, record)
+    comment = _comment(models, replies, found, record)
     return Forecast(payload, comment, notes, cost)
 
 
-def _prompt(question: MetaculusQuestion) -> str:
-    return write_prompt(question, datetime.now(UTC).date())
+def _prompt(question: MetaculusQuestion, found: Study) -> str:
+    return write_prompt(question, datetime.now(UTC).date(), found.text)
 
 
 def _average(question: MetaculusQuestion, views: list[View]) -> Payload:
@@ -88,12 +109,19 @@ def _note(model: Model, reply: Reply) -> str:
 
 
 def _comment(
-    models: Sequence[Model], replies: Sequence[Reply], record: Record | None
+    models: Sequence[Model],
+    replies: Sequence[Reply],
+    found: Study,
+    record: Record | None,
 ) -> str:
     """The models' reasoning. The record goes last, because the last one counts."""
     room = LONGEST // len(models)
     used = sum(reply.problem is None for reply in replies)
     parts = [f"This forecast is the average of {used} of {len(models)} AI models."]
+    if isinstance(found.motor, Predictive):
+        parts.append(MOTOR)
+    if pages := [address for address, result in found.pages if result == READ]:
+        parts.append(SOURCES + "".join(f"\n- <{address}>" for address in pages))
     for model, reply in zip(models, replies, strict=True):
         said = reply.text.strip()[-room:]
         if reply.problem is not None:

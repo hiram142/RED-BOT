@@ -97,12 +97,14 @@ def test_the_token_is_only_used_when_someone_presses_run():
         block = re.search(r"^on:\n((?: .*\n)+)", file.read_text(), re.MULTILINE)[1]
         triggers[file.name] = re.findall(r"^  (\w+):", block, re.MULTILINE)
     assert triggers == {
+        "read_sources.yml": ["workflow_dispatch", "pull_request"],
         "schedule_check.yml": ["pull_request", "schedule"],
         "test_area.yml": ["workflow_dispatch"],
         "tests.yml": ["push", "pull_request"],
     }
-    for name in ("schedule_check.yml", "tests.yml"):
-        assert "secrets" not in (WORKFLOWS / name).read_text()
+    for name in ("read_sources.yml", "schedule_check.yml", "tests.yml"):
+        text = (WORKFLOWS / name).read_text()
+        assert "secrets" not in text and "TOKEN" not in text
 
 
 def test_the_schedule_check_has_a_line_for_each_half_hour_and_stops_after_january():
@@ -121,5 +123,5 @@ def test_the_limits_of_money():
 def test_workflow_actions_are_pinned():
     text = "".join(file.read_text() for file in WORKFLOWS.iterdir())
     versions = re.findall(r"uses: \S+@(\S+)", text)
-    assert len(versions) == 4
+    assert len(versions) == 6
     assert all(re.fullmatch("[0-9a-f]{40}", version) for version in versions)

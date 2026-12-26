@@ -10,10 +10,11 @@ from red_bot.quiet import describe, hide_library_messages
 
 hide_library_messages()  # first, because the library also logs while it loads
 
-from red_bot import ensemble, models
+from red_bot import ensemble, models, research
 from red_bot.rules import QUESTION_TYPES
 from red_bot.runner import Result, fixed, run
 from red_bot.site import API_URL, Site
+from red_bot.web import Web
 
 
 def read_options(arguments: list[str] | None) -> argparse.Namespace:
@@ -62,8 +63,9 @@ def main(
         if missing := sorted(k for k in keys if not os.environ.get(k, "").strip()):
             print(f"{', '.join(missing)} is not set. Nothing was done.")
             return 2
-        make = partial(ensemble.forecast, models=chosen)
-        least = partial(ensemble.least, models=chosen)
+        study = research.reader(Web())
+        make = partial(ensemble.forecast, models=chosen, study=study)
+        least = partial(ensemble.least, models=chosen, study=study)
         source = f"forecasts from {len(chosen)} AI models"
 
     hidden = hide_library_messages()

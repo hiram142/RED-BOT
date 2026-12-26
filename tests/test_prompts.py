@@ -56,6 +56,17 @@ def test_the_prompt_has_everything_that_decides_the_question():
     assert "Any rain at the station.\n\nSnow does not count." in asked
     assert "opened on 2026-12-01. It should be decided by 2027-03-02." in asked
     assert asked.endswith('\n\nFORECAST: {"Yes": ...}\n')
+    assert "cited pages" not in asked
+
+
+def test_the_text_of_the_sources_goes_before_the_task():
+    without = write_prompt(question(), TODAY)
+    text = "Page: http://a.com/\n\n> It rained {title}."
+    asked = write_prompt(question(), TODAY, text)
+    before, after = without.split("\n# Your task\n")
+    assert asked.startswith(f"{before}\n# What the cited pages say\n\n")
+    assert asked.endswith(f"\n\n{text}\n\n# Your task\n{after}")
+    assert "We opened these pages on 2026-12-25." in asked
 
 
 def test_a_question_without_texts_or_dates():
