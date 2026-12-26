@@ -8,6 +8,9 @@
 # The bot keeps the worst case of each call aside before it starts, so a question never
 # goes over its limit. On OpenRouter, `max_price` refuses any provider that charges more.
 # Prices read on December 24, 2026.
+#
+# `guide` does not forecast. It chooses the words of the second search for news. It only
+# writes a few, so its answer has a lower limit: 2,000 tokens with its reasoning.
 
 [[models]]
 name = "opus-5.6"
@@ -37,4 +40,15 @@ key = "OPENROUTER_API_KEY"
 input = 2.4 # 2 and 10, or 20% more in some regions
 output = 12
 options.reasoning.effort = "medium"
+options.provider.max_price = { prompt = 2.4, completion = 12 }
+
+[guide]
+name = "guide"
+model = "openai/gpt-6.2-sol"
+url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+input = 2.4 # 2 and 10, or 20% more in some regions
+output = 12
+tokens = 2000
+options.reasoning.effort = "low"
 options.provider.max_price = { prompt = 2.4, completion = 12 }
