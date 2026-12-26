@@ -1,8 +1,10 @@
 """Asks several models about one question. The bot sends the average of what they say.
 
-One run of each model, all at the same time. A model that gives nothing to use is left
-out of the average, and the log and the comment say why. If the question has a public
-series that passes the rules, the statistical motor joins the average.
+One forecast of each model. If the bot can search the web, each one first looks for what
+it needs, and they go one by one. If not, they all work at the same time. A model that
+gives nothing to use is left out of the average, and the log and the comment say why. If
+the question has a public series that passes the rules, the statistical motor joins the
+average.
 """
 
 from collections.abc import Callable, Sequence
@@ -18,25 +20,28 @@ from forecasting_tools.data_models.questions import (
 )
 
 from red_bot.forecasts import Forecast, Payload
-from red_bot.models import Budget, Model, Reply, ask, note
+from red_bot.models import Budget, Model, ask, note
 from red_bot.motor import Predictive
 from red_bot.prompts import Unusable, View, read_answer, write_prompt
 from red_bot.record import Record, code_version, write
 from red_bot.research import READ, Study
 from red_bot.rules import MOST_PER_QUESTION
+from red_bot.steps import Answer, one_by_one
+from red_bot.websearch import NOTHING, Look, WebSearch
 
 # The least probability of an outcome, so that one bad misreading cannot cost too much.
 # On closed questions of 2025 these limits cost nothing.
 LEAST_YES_OR_NO = 0.02
 LEAST_OPTION = 0.01
 
-LONGEST = 120_000  # characters of reasoning in a comment. The site takes 150,000
+LONGEST = 100_000  # characters of reasoning in a comment. The site takes 150,000
 
 MOTOR = (
     "One quarter of it comes from a statistical curve, made from the past values of the "
     "public series that the last line names."
 )
 SOURCES = "Before it asked them, the bot read these pages, which the question cites:\n"
+SEARCHED = "Before it answered, it searched the web for:\n"
 
 Reader = Callable[[MetaculusQuestion], Study]
 Search = Callable[[MetaculusQuestion, Study, Sequence[Model], float], Study]
@@ -68,23 +73,26 @@ def forecast(
     dollars: float = MOST_PER_QUESTION,
     study: Reader = nothing,
     search: Search = no_news,
+    web: WebSearch | None = None,
 ) -> Forecast:
     found = search(question, study(question), models, dollars)
-    prompt = _prompt(question, found)
-    budget = Budget(dollars - found.cost)
-    with ThreadPoolExecutor(len(models)) as pool:
-        replies = list(pool.map(lambda model: ask(model, prompt, budget), models))
+    if web is None:
+        answers = _together(question, found, models, dollars - found.cost)
+    else:
+        answers = one_by_one(question, found, models, dollars - found.cost, web)
 
     views: dict[str, View] = {}
-    for i, (model, reply) in enumerate(zip(models, replies, strict=True)):
-        if reply.problem is None:
+    for i, (model, answer) in enumerate(zip(models, answers, strict=True)):
+        if answer.reply.problem is None:
             try:
-                views[model.name] = read_answer(question, reply.text)
+                views[model.name] = read_answer(question, answer.reply.text)
             except Unusable as error:
-                replies[i] = replace(reply, problem=str(error))
-    said = (note(m, r) for m, r in zip(models, replies, strict=True))
-    notes = (*found.notes, *said)
-    cost = found.cost + sum(reply.cost for reply in replies)
+                failed = replace(answer.reply, problem=str(error))
+                answers[i] = replace(answer, reply=failed)
+    notes = found.notes
+    for model, answer in zip(models, answers, strict=True):
+        notes += (*answer.notes, note(model, answer.reply))
+    cost = found.cost + sum(answer.cost for answer in answers)
     if not views:
         return Forecast(None, notes=notes, cost=cost)
 
@@ -95,8 +103,18 @@ def forecast(
     else:
         record = None
         payload = _average(question, list(views.values()))
-    comment = _comment(models, replies, found, record)
+    comment = _comment(models, answers, found, record)
     return Forecast(payload, comment, notes, cost)
+
+
+def _together(
+    question: MetaculusQuestion, found: Study, models: Sequence[Model], dollars: float
+) -> list[Answer]:
+    """All the models at the same time, with what the bot found."""
+    prompt, budget = _prompt(question, found), Budget(dollars)
+    with ThreadPoolExecutor(len(models)) as pool:
+        replies = pool.map(lambda model: ask(model, prompt, budget), models)
+        return [Answer(reply, cost=reply.cost) for reply in replies]
 
 
 def _prompt(question: MetaculusQuestion, found: Study) -> str:
@@ -115,13 +133,13 @@ def _average(question: MetaculusQuestion, views: list[View]) -> Payload:
 
 def _comment(
     models: Sequence[Model],
-    replies: Sequence[Reply],
+    answers: Sequence[Answer],
     found: Study,
     record: Record | None,
 ) -> str:
     """The models' reasoning. The record goes last, because the last one counts."""
     room = LONGEST // len(models)
-    used = sum(reply.problem is None for reply in replies)
+    used = sum(answer.reply.problem is None for answer in answers)
     parts = [f"This forecast is the average of {used} of {len(models)} AI models."]
     if isinstance(found.motor, Predictive):
         parts.append(MOTOR)
@@ -129,11 +147,19 @@ def _comment(
         parts.append(SOURCES + "".join(f"\n- <{address}>" for address in pages))
     if found.story:
         parts.append(found.story)
-    for model, reply in zip(models, replies, strict=True):
-        said = reply.text.strip()[-room:]
-        if reply.problem is not None:
-            said = f"Not used: {reply.problem}."
-        parts.append(f"## {model.name}\n\n{said}")
+    for model, answer in zip(models, answers, strict=True):
+        parts.append(f"## {model.name}")
+        if answer.looks:
+            parts.append(SEARCHED + "".join(map(_searched, answer.looks)))
+        said = answer.reply.text.strip()[-room:]
+        if answer.reply.problem is not None:
+            said = f"Not used: {answer.reply.problem}."
+        parts.append(said)
     if record is not None:
         parts.append(write(record))
     return "\n\n".join(parts)
+
+
+def _searched(look: Look) -> str:
+    links = " ".join(f"<{result.url}>" for result in look.results)
+    return f'\n- "{look.words}": {links or NOTHING}'
