@@ -9,7 +9,7 @@ from fake_models import KEY, THOUGHTS
 from fake_site import COMMENT, FORECAST, NOTE, TOKEN, FakeSite, post
 
 import try_spending
-from red_bot import models
+from red_bot import ensemble, models
 from red_bot.runner import NOT_STORED
 from red_bot.spending import MARK, Spending, write
 from try_spending import STEPS
@@ -128,6 +128,13 @@ def test_without_a_question_to_spare_nothing_is_sent(attempt, capsys, used):
     assert site.sent == []
 
 
+def test_a_forecast_that_arrives_on_the_second_try_is_fine(attempt, capsys):
+    site, test = attempt()
+    site.refuse[FORECAST] = [400]
+    assert test() == 0
+    assert "published on the second try; 3 answers" in capsys.readouterr().out
+
+
 def test_a_note_that_the_site_does_not_keep_stops_the_test(attempt, capsys):
     site, test = attempt()
     site.forgets = NOTE
@@ -156,6 +163,20 @@ def test_a_forecast_that_the_site_does_not_keep_is_found(attempt, capsys):
     said = capsys.readouterr().out
     assert "FAIL  a run notes what it spent" in said
     assert "did not store the forecast; 3 answers; 0.0300 dollars noted" in said
+
+
+def test_an_answer_that_the_notes_do_not_count_is_found(attempt, monkeypatch, capsys):
+    make = ensemble.forecast
+
+    def ask_once_more(question, chosen, dollars):
+        make(question, chosen[:1], dollars)  # and nobody notes what it cost
+        return make(question, chosen, dollars)
+
+    monkeypatch.setattr(ensemble, "forecast", ask_once_more)
+    _, test = attempt()
+    assert test() == 1
+    said = capsys.readouterr().out
+    assert "published and confirmed; 4 answers; 0.0300 dollars noted" in said
 
 
 def test_a_site_that_does_not_answer(attempt, monkeypatch, capsys):

@@ -37,7 +37,8 @@ COMMENT = (
     "part of the AI models. So nobody paid the amounts that the notes say, and this "
     "forecast is not a prediction."
 )
-PUBLISHED, DONE, CUT = "published and confirmed", "already done", "cut"
+PUBLISHED = ("published and confirmed", "published on the second try")
+CUT = "cut"
 
 
 class Cut(BaseException):
@@ -47,7 +48,7 @@ class Cut(BaseException):
 @dataclass(frozen=True)
 class Step:
     name: str
-    detail: str  # what the bot has to say
+    details: tuple[str, ...]  # what the bot can say of the question
     answers: int  # calls to the models
     noted: float  # dollars on the question, in the notes of all the runs so far
     repeat: bool = True  # forecast although there is a forecast
@@ -56,10 +57,10 @@ class Step:
 # Each answer of the simulated models costs one cent.
 STEPS = (
     Step("a run notes what it spent", PUBLISHED, 3, 0.03),
-    Step("the next one keeps the forecast and pays nothing", DONE, 0, 0.03, False),
+    Step("the next one pays nothing", ("already done",), 0, 0.03, repeat=False),
     Step("another one adds its own cost", PUBLISHED, 3, 0.06),
-    Step("one that stops in the middle spends all the rest", CUT, 3, MOST_PER_QUESTION),
-    Step("after that, no run asks the models", NOT_ENOUGH, 0, MOST_PER_QUESTION),
+    Step("one that is cut spends all the rest", (CUT,), 3, MOST_PER_QUESTION),
+    Step("after that, no run asks the models", (NOT_ENOUGH,), 0, MOST_PER_QUESTION),
 )
 
 
@@ -97,7 +98,7 @@ def attempt(site: Site, chosen: Sequence[Model], step: Step) -> str:
 
     def make(question: MetaculusQuestion, dollars: float) -> Forecast:
         made = ensemble.forecast(question, chosen, dollars)
-        if step.detail == CUT:
+        if CUT in step.details:
             raise Cut
         return replace(made, comment=COMMENT)
 
@@ -127,7 +128,7 @@ def check(site: OneQuestion, provider: FakeModels) -> int:
         answers = len(provider.asked) - before
         noted = round(sum(by_run(site.my_comments(post), number).values()), 6)
         seconds = time.monotonic() - start
-        ok = (detail, answers, noted) == (step.detail, step.answers, step.noted)
+        ok = detail in step.details and (answers, noted) == (step.answers, step.noted)
         print(f"  {'ok  ' if ok else 'FAIL'}  {step.name} ({seconds:.0f} seconds)")
         print(f"        {detail}; {answers} answers; {noted:.4f} dollars noted")
         if not ok:
