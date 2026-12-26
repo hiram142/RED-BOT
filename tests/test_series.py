@@ -441,7 +441,8 @@ def test_a_column_with_the_name_of_the_date():
         "annual,annualized,yearly,YoY,m/m,ratio,futures,forecast,projected,estimate,"
         "estimated,cumulative,previous,revised,net,gross,cash,classic,men,women,black,"
         "youth,teenagers,UK,euro area,South Korea,Texas,New York,North Dakota,12-month,"
-        "1 yr"
+        "1 yr,daily,weekly,quarterly,per capita,U-6,U3,insured,long-term,short-term,"
+        "preliminary,initial,continuing,continued,headline,nonfarm,private"
     ).split(","),
 )
 def test_words_that_make_it_another_series(other):
@@ -451,6 +452,30 @@ def test_words_that_make_it_another_series(other):
     # Unless the question also says it.
     asked.fine_print = f"We will look at the {other} value."
     assert isinstance(search(asked, good(title=f"{other} ACME")), Found)
+
+
+def test_the_same_word_with_and_without_a_hyphen():
+    asked = question("What will long term ACME close at on January 4, 2027?")
+    assert isinstance(search(asked, good(), title="Long-Term ACME"), Found)
+    assert search(asked, good(), title="Short-Term ACME") == series.UNRELATED
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ("Daily Treasury Par Yield Curve Rates", True),
+        ("Daily Treasury Par Real Yield Curve Rates", False),
+        ("Daily Treasury Long-Term Yield Rates", False),
+        ("Average Daily Treasury Yield", False),
+        ("Treasury Yield, Daily Change", False),
+    ],
+)
+def test_the_official_page_of_the_bond_yields(page, expected):
+    """Its name has the word "daily", but it does not make it another series."""
+    asked = question("What will be the 10-year Treasury yield on January 4, 2027?")
+    found = search(asked, prices("2 Yr", "10 Yr"), title=page)
+    assert isinstance(found, Found) is expected
+    assert expected or found == series.UNRELATED
 
 
 def test_real_time_is_not_another_series():
