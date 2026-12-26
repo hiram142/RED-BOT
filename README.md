@@ -52,7 +52,13 @@ If there is an environment variable named `ASKNEWS_API_KEY`, the bot also looks 
 uv run python try_news.py                 # spends six credits
 ```
 
-With the `[search]` table of `models.toml`, each model also looks for what it needs on the web before it forecasts, at most three times. It reads what there is and says what to search for. The bot makes the search with the [web search of OpenRouter](https://openrouter.ai/docs/guides/features/server-tools/web-search), which is in beta, and shows the model the results. Then the model decides if it needs more. Each model only sees its own searches. They go one by one, the cheapest first, because each one can only use the money that the others cannot need. If the first ones wrote a lot, the last one can have a shorter answer, but never of less than 6,000 tokens. If a search fails, the models forecast with what they have. Without that table, the models do not search, and they all work at the same time.
+With the `[search]` table of `models.toml`, each model also looks for what it needs on the web before it forecasts, at most three times. It reads what there is and says what to search for. The bot makes the search with the [web search of OpenRouter](https://openrouter.ai/docs/guides/features/server-tools/web-search), which is in beta, and shows the model the results. Then the model decides if it needs more. Each model only sees its own searches. They go one by one, the cheapest first, because each one can only use the money that the others cannot need. If the first ones wrote a lot, the last one can have a shorter answer, but never of less than 6,000 tokens. If a search fails, the models forecast with what they have. To make one search without asking the models that forecast:
+
+```
+uv run python try_search.py               # costs less than two cents
+```
+
+Without that table, the models do not search, and they all work at the same time.
 
 A question can cost at most 0.75 dollars, counting every run that publishes. Before it asks the models, the bot notes in a private comment on the question that it can spend all the money left. When it finishes, it notes what the question really cost. If a run is cut in the middle, only the first note exists, and all of that money counts as spent. At most six runs can try the same question. A run without `--publish` leaves no notes, so its cost does not count there.
 
@@ -100,6 +106,7 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `read_sources.py` | Opens the sources of 82 closed questions, to see which ones the bot can read |
 | `try_news.py` | Makes two searches on the real AskNews, to check the key and the answers |
+| `try_search.py` | Makes one search of the web on the real OpenRouter, to check the key and the answer |
 | `tests/` | Tests, with a simulated Metaculus, provider of models, AskNews and web |
 | `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
 | `analyze.py` | Does what the plan says, on a file with the season's questions |

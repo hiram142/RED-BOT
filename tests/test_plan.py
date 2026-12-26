@@ -81,6 +81,8 @@ def test_the_readme_has_the_limits_of_the_searches():
     assert steps.MOST_STEPS == 3
     assert "on the web before it forecasts, at most three times" in README
     assert f"never of less than {steps.LEAST_TOKENS:,} tokens" in README
+    assert websearch.WebSearch(models.load_search()).most < 0.02
+    assert "try_search.py               # costs less than two cents" in README
 
 
 def test_the_readme_has_a_line_for_each_file():
