@@ -47,7 +47,7 @@ def test_says_that_it_does_not_replace_the_goal(monkeypatch, summary):
     read_sources.main()
     last = summary.read_text().splitlines()[-1]
     assert last == read_sources.WARNING
-    assert "does not replace the goal" in last and "21 of 30" in last
+    assert "does not replace the goal" in last and "no wrong series" in last
 
 
 def test_it_is_an_error_if_nothing_can_be_read(monkeypatch, summary):

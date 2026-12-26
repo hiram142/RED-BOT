@@ -105,6 +105,9 @@ def test_the_token_is_only_used_when_someone_presses_run():
     for name in ("read_sources.yml", "schedule_check.yml", "tests.yml"):
         text = (WORKFLOWS / name).read_text()
         assert "secrets" not in text and "TOKEN" not in text
+    # And no run can reach a key that costs money.
+    text = "".join(file.read_text() for file in WORKFLOWS.iterdir())
+    assert set(re.findall(r"secrets\.(\w+)", text)) == {"METACULUS_TOKEN"}
 
 
 def test_the_schedule_check_has_a_line_for_each_half_hour_and_stops_after_january():

@@ -23,8 +23,8 @@ from red_bot.web import Web
 
 FILE = "agents_and_tools/question_generators/q3_q4_quarterly_questions.json"
 WARNING = (
-    "This does not replace the goal of phase 2: the right series in at least 21 of 30 "
-    "closed questions of the tournament for bots. Nobody has checked these series."
+    "This does not replace the goal of phase 2: no wrong series in the closed questions "
+    "that a person can check. Nobody has checked these series."
 )
 
 
