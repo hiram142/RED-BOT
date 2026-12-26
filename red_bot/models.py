@@ -51,14 +51,21 @@ class Model:
     output: float
     options: Mapping[str, Any] = field(default_factory=dict)  # sent as they are
     tokens: int = MOST_TOKENS  # the most that it can write in one answer
+    fee: float = 0.0  # dollars for the tools of one call, on top of its tokens
 
-    def reading(self, prompt: str) -> float:
-        """The most that reading a prompt can cost. No text has more tokens than bytes."""
-        return len(prompt.encode()) * self.input / 1e6
+    def reading(self, prompt: str | int) -> float:
+        """The most that reading can cost: a text, or a number of tokens."""
+        tokens = bytes_of(prompt) if isinstance(prompt, str) else prompt
+        return tokens * self.input / 1e6
 
-    def most(self, prompt: str) -> float:
+    def most(self, prompt: str | int) -> float:
         """The most that one call can cost."""
-        return self.reading(prompt) + self.tokens * self.output / 1e6
+        return self.reading(prompt) + self.tokens * self.output / 1e6 + self.fee
+
+
+def bytes_of(text: str) -> int:
+    """No text has more tokens than bytes, so this is the most that a model can count."""
+    return len(text.encode())
 
 
 def load(file: Path = FILE) -> list[Model]:
@@ -69,8 +76,17 @@ def load(file: Path = FILE) -> list[Model]:
 
 def load_guide(file: Path = FILE) -> Model | None:
     """The model that chooses what to look for in the news, if the file has one."""
+    return _load_one(file, "guide")
+
+
+def load_search(file: Path = FILE) -> Model | None:
+    """The model that makes the searches of the web, if the file has one."""
+    return _load_one(file, "search")
+
+
+def _load_one(file: Path, name: str) -> Model | None:
     with open(file, "rb") as opened:
-        entry = tomllib.load(opened).get("guide")
+        entry = tomllib.load(opened).get(name)
     return Model(**entry) if entry else None
 
 
@@ -100,6 +116,8 @@ class Reply:
     problem: str | None = None  # why there is nothing to use
     tokens: int = 0  # that the model wrote, with its reasoning
     cost: float = 0.0  # in dollars; the most it can be if the provider does not say
+    read: int = 0  # tokens of the prompt, if the provider says it
+    links: tuple[Any, ...] = ()  # what a search tool found, as the provider sends it
 
 
 def note(model: Model, reply: Reply) -> str:
@@ -109,18 +127,27 @@ def note(model: Model, reply: Reply) -> str:
 
 
 def ask(
-    model: Model, prompt: str, budget: Budget, patience: float | None = None
+    model: Model,
+    prompt: str,
+    budget: Budget,
+    patience: float | None = None,
+    size: int | None = None,
 ) -> Reply:
-    """One answer from one model. Only an error that may pass gets another try."""
+    """One answer from one model. Only an error that may pass gets another try.
+
+    `size` is the most tokens that the model can read, if the bot knows better than the
+    bytes of the prompt.
+    """
     deadline = time.monotonic() + (patience or PATIENCE)
-    most = model.most(prompt)
+    size = bytes_of(prompt) if size is None else size
+    most = model.most(size)
     reply, wait, cost = Reply(problem=NO_MONEY), 0.0, 0.0
     for pause in (0, *PAUSES):
         pause = max(pause, wait)
         if time.monotonic() + pause > deadline or not budget.take(most):
             break
         time.sleep(pause)
-        reply, wait = _call(model, prompt, deadline)
+        reply, wait = _call(model, prompt, size, deadline)
         budget.give_back(most - reply.cost)
         cost += reply.cost
         if wait is None:
@@ -128,17 +155,19 @@ def ask(
     return replace(reply, cost=cost)
 
 
-def _call(model: Model, prompt: str, deadline: float) -> tuple[Reply, float | None]:
+def _call(
+    model: Model, prompt: str, size: int, deadline: float
+) -> tuple[Reply, float | None]:
     """The reply, and how long to wait before another try. None: do not try again."""
     try:
         status, wait, body = _send(model, prompt, deadline)
     except requests.RequestException:  # the model may have written all its answer
-        return Reply(problem=NO_CONNECTION, cost=model.most(prompt)), 0.0
+        return Reply(problem=NO_CONNECTION, cost=model.most(size)), 0.0
     if status != 200:  # it comes before the model writes anything
-        cost = model.reading(prompt) if status >= 500 else 0.0
+        cost = model.reading(size) + model.fee if status >= 500 else 0.0
         reply = Reply(problem=REFUSED.format(status=status), cost=cost)
         return reply, wait if status in PASSING else None
-    return _read(model, prompt, body)
+    return _read(model, size, body)
 
 
 def _send(model: Model, prompt: str, deadline: float) -> tuple[int, float, bytes]:
@@ -175,41 +204,46 @@ def _send(model: Model, prompt: str, deadline: float) -> tuple[int, float, bytes
         return response.status_code, wait, bytes(received)
 
 
-def _read(model: Model, prompt: str, raw: bytes) -> tuple[Reply, float | None]:
+def _read(model: Model, size: int, raw: bytes) -> tuple[Reply, float | None]:
     try:
         body = json.loads(raw)
-        tokens, cost = _spent(model, prompt, body.get("usage") or {})
+        spent = _spent(model, size, body.get("usage") or {})
         if not body.get("choices"):  # an error that came after the status
             code = body["error"].get("code")
-            return Reply("", BROKEN, tokens, cost), 0.0 if code in PASSING else None
+            return replace(spent, problem=BROKEN), 0.0 if code in PASSING else None
         choice = body["choices"][0]
         finish = "error" if choice.get("error") else choice.get("finish_reason")
         text = choice["message"].get("content") or ""
         blank = not text.strip()
+        links = choice["message"].get("annotations")
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-        return Reply(problem=UNREADABLE, cost=model.most(prompt)), None
+        return Reply(problem=UNREADABLE, cost=model.most(size)), None
+    if isinstance(links, list):
+        spent = replace(spent, links=tuple(links))
     if finish == "error":
-        return Reply("", BROKEN, tokens, cost), 0.0
+        return replace(spent, problem=BROKEN), 0.0
     if finish != "stop":
         problem = {"length": CUT, "content_filter": FILTERED}.get(finish, UNFINISHED)
-        return Reply("", problem, tokens, cost), None
+        return replace(spent, problem=problem), None
     if blank:
-        return Reply("", EMPTY, tokens, cost), None
-    return Reply(text, None, tokens, cost), None
+        return replace(spent, problem=EMPTY), None
+    return replace(spent, text=text), None
 
 
-def _spent(model: Model, prompt: str, usage: Mapping[str, Any]) -> tuple[int, float]:
-    """Tokens written and dollars. Without the provider's cost, it uses the prices."""
+def _spent(model: Model, size: int, usage: Mapping[str, Any]) -> Reply:
+    """A reply with nothing but its tokens and its cost."""
     if "prompt_tokens" not in usage or "completion_tokens" not in usage:
-        return 0, model.most(prompt)
+        return Reply(cost=model.most(size))
     read = usage["prompt_tokens"]
     # Some providers leave the reasoning out of the second number, but not out of the total.
     total = usage.get("total_tokens") or 0
     written = max(usage["completion_tokens"], total - read)
     cost = usage.get("cost")
-    if cost is None:
-        cost = (read * model.input + written * model.output) / 1e6
-    return written, float(cost)
+    priced = (read * model.input + written * model.output) / 1e6 + model.fee
+    # Tools are new at OpenRouter. If its cost left out their fee, ours would still count.
+    if cost is None or model.fee:
+        cost = max(priced, cost or 0)
+    return Reply(tokens=written, cost=float(cost), read=read)
 
 
 def seconds(header: str | None) -> float:
