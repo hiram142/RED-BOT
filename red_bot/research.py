@@ -52,9 +52,13 @@ BROKEN = "the bot could not understand it"
 
 @dataclass(frozen=True)
 class Study:
-    text: str = ""  # for the models
+    text: str = ""  # of the pages, for the models
     pages: tuple[tuple[str, str], ...] = ()  # each address, and READ or why it was not
     notes: tuple[str, ...] = ()  # lines for the run's log, which is public
+    # Of the articles, for the models. None if the bot did not look for news.
+    news: str | None = None
+    story: str = ""  # how the bot looked for them, for its comment
+    cost: float = 0.0  # in dollars, of the model that helped to look for them
     # What the motor says. None if there is no series.
     motor: Predictive | Rejection | None = None
     series: str | None = None

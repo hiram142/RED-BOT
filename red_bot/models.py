@@ -50,6 +50,7 @@ class Model:
     input: float  # the most it can cost, in dollars per million tokens
     output: float
     options: Mapping[str, Any] = field(default_factory=dict)  # sent as they are
+    tokens: int = MOST_TOKENS  # the most that it can write in one answer
 
     def reading(self, prompt: str) -> float:
         """The most that reading a prompt can cost. No text has more tokens than bytes."""
@@ -57,12 +58,20 @@ class Model:
 
     def most(self, prompt: str) -> float:
         """The most that one call can cost."""
-        return self.reading(prompt) + MOST_TOKENS * self.output / 1e6
+        return self.reading(prompt) + self.tokens * self.output / 1e6
 
 
 def load(file: Path = FILE) -> list[Model]:
+    """The models that forecast."""
     with open(file, "rb") as opened:
         return [Model(**entry) for entry in tomllib.load(opened)["models"]]
+
+
+def load_guide(file: Path = FILE) -> Model | None:
+    """The model that chooses what to look for in the news, if the file has one."""
+    with open(file, "rb") as opened:
+        entry = tomllib.load(opened).get("guide")
+    return Model(**entry) if entry else None
 
 
 class Budget:
@@ -93,9 +102,17 @@ class Reply:
     cost: float = 0.0  # in dollars; the most it can be if the provider does not say
 
 
-def ask(model: Model, prompt: str, budget: Budget) -> Reply:
+def note(model: Model, reply: Reply) -> str:
+    """A line for the run's log, which is public."""
+    said = reply.problem or "used"
+    return f"{model.name}: {said}, {reply.tokens} tokens, {reply.cost:.4f} dollars"
+
+
+def ask(
+    model: Model, prompt: str, budget: Budget, patience: float | None = None
+) -> Reply:
     """One answer from one model. Only an error that may pass gets another try."""
-    deadline = time.monotonic() + PATIENCE
+    deadline = time.monotonic() + (patience or PATIENCE)
     most = model.most(prompt)
     reply, wait, cost = Reply(problem=NO_MONEY), 0.0, 0.0
     for pause in (0, *PAUSES):
@@ -129,7 +146,7 @@ def _send(model: Model, prompt: str, deadline: float) -> tuple[int, float, bytes
     body = {
         "model": model.model,
         "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": MOST_TOKENS,
+        "max_tokens": model.tokens,
         **model.options,
     }
     session = requests.Session()
@@ -154,7 +171,7 @@ def _send(model: Model, prompt: str, deadline: float) -> tuple[int, float, bytes
             received += piece
             if time.monotonic() > deadline:
                 raise requests.Timeout
-        wait = _seconds(response.headers.get("Retry-After"))
+        wait = seconds(response.headers.get("Retry-After"))
         return response.status_code, wait, bytes(received)
 
 
@@ -195,7 +212,8 @@ def _spent(model: Model, prompt: str, usage: Mapping[str, Any]) -> tuple[int, fl
     return written, float(cost)
 
 
-def _seconds(header: str | None) -> float:
+def seconds(header: str | None) -> float:
+    """How long a Retry-After header asks to wait."""
     try:
         return max(0.0, float(header or 0))
     except ValueError:  # the header can also be a date

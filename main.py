@@ -10,7 +10,8 @@ from red_bot.quiet import describe, hide_library_messages
 
 hide_library_messages()  # first, because the library also logs while it loads
 
-from red_bot import ensemble, models, research
+from red_bot import ensemble, models, news, research
+from red_bot.asknews import KEY, URL, AskNews
 from red_bot.rules import QUESTION_TYPES
 from red_bot.runner import Result, fixed, run
 from red_bot.site import API_URL, Site
@@ -48,7 +49,10 @@ def passed(kind: str, results: list[Result]) -> bool:
 
 
 def main(
-    arguments: list[str] | None = None, base_url: str = API_URL, pause: float = 3.5
+    arguments: list[str] | None = None,
+    base_url: str = API_URL,
+    pause: float = 3.5,
+    news_url: str = URL,
 ) -> int:
     options = read_options(arguments)
     token = os.environ.get("METACULUS_TOKEN", "").strip()
@@ -59,18 +63,24 @@ def main(
     make, least, source = fixed, None, "fixed forecasts"
     if options.models:
         chosen = models.load(options.models)
-        keys = {model.key for model in chosen}
+        guide = models.load_guide(options.models)
+        keys = {model.key for model in [*chosen, *([guide] if guide else [])]}
         if missing := sorted(k for k in keys if not os.environ.get(k, "").strip()):
             print(f"{', '.join(missing)} is not set. Nothing was done.")
             return 2
         study = research.reader(Web())
-        make = partial(ensemble.forecast, models=chosen, study=study)
+        search = ensemble.no_news
+        if key := os.environ.get(KEY, "").strip():
+            search = partial(news.look, service=AskNews(key, news_url), guide=guide)
+        make = partial(ensemble.forecast, models=chosen, study=study, search=search)
         least = partial(ensemble.least, models=chosen, study=study)
         source = f"forecasts from {len(chosen)} AI models"
 
     hidden = hide_library_messages()
     print(f"RED-BOT: {source}, bot testing area only")
     print("Mode:", "publish" if options.publish else "dry run, nothing is sent")
+    if options.models:
+        print("News:", "AskNews" if key else f"none, because {KEY} is not set")
     site = Site(token, base_url, pause)
     try:
         if site.account().get("is_bot") is False:

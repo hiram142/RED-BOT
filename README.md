@@ -2,7 +2,7 @@
 
 A forecasting bot for the [Metaculus FutureEval](https://www.metaculus.com/futureeval/) tournaments.
 
-**Status: phase 1 of 4.** The bot reads the [bot testing area](https://www.metaculus.com/tournament/bot-testing-area/) and publishes one fixed forecast for each question type: binary, multiple choice, numeric and discrete. These forecasts are placeholders that check the connection. The bot can also read the sources of a question and ask AI models, but so far it has only done that with a simulated provider, and the runs on GitHub do not use it.
+**Status: phase 1 of 4.** The bot reads the [bot testing area](https://www.metaculus.com/tournament/bot-testing-area/) and publishes one fixed forecast for each question type: binary, multiple choice, numeric and discrete. These forecasts are placeholders that check the connection. The bot can also read the sources of a question, look for news and ask AI models, but so far it has only done that with simulated services, and the runs on GitHub do not use it.
 
 ## Run it on GitHub
 
@@ -46,16 +46,22 @@ To see which pages the bot can read, press **Run workflow** in **Actions → Rea
 uv run python read_sources.py
 ```
 
+If there is an environment variable named `ASKNEWS_API_KEY`, the bot also looks for news on [AskNews](https://docs.asknews.app/en/news), twice. The first search covers the last two days, with the title of the question. Then the model in `[guide]`, in the same file, reads what there is and chooses the words of the second one, in the news of the last five months. Each question spends six of the credits that AskNews gives every month. When they run out, or if a search fails, the bot goes on without the news. The guide costs money too, but it can only use what the other models cannot need. To check the key and the two searches without asking any model:
+
+```
+uv run python try_news.py                 # spends six credits
+```
+
 A question can cost at most 0.75 dollars, counting every run that publishes. Before it asks the models, the bot notes in a private comment on the question that it can spend all the money left. When it finishes, it notes what the question really cost. If a run is cut in the middle, only the first note exists, and all of that money counts as spent. At most six runs can try the same question. A run without `--publish` leaves no notes, so its cost does not count there.
 
 ## Limits built into the code
 
 - Only the bot testing area is allowed. Any other tournament stops with an error.
 - The bot never starts by itself. Until January 31, 2027, [an empty run](.github/workflows/schedule_check.yml) starts every half hour to measure how late GitHub's schedule is. It has no keys and never calls Metaculus.
-- Run logs are public, so they never show forecasts, reasoning or keys. They also never show what a source says.
+- Run logs are public, so they never show forecasts, reasoning or keys. They also never show what a source says, or what the bot looked for in the news.
 - The bot only opens public web addresses. It respects the `robots.txt` of each site, says who it is, and never sends a key. It drops a page that takes more than 30 seconds or has more than 3 MB.
 - Some sites are closed even if their `robots.txt` allows them, because their terms of use do not allow programs like this one or the team has not read them. The list is in [`rules.py`](red_bot/rules.py).
-- What a page says is only evidence. The models are told not to follow any order in it.
+- What a page or an article says is only evidence. The models are told not to follow any order in it.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
 - The models can spend at most 0.75 dollars on a question in all the runs that publish, and each one writes at most 9,000 tokens. The worst case is kept aside before each call.
 - If the site does not store the note about the money, no model is asked. If another run is working on the question, this one leaves it alone.
@@ -75,6 +81,8 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | `red_bot/models.py` | One call to one model, its cost and its errors |
 | `red_bot/spending.py` | The notes that say what each run spent on a question |
 | `red_bot/research.py` | Studies a question: which pages to open, and what the models get from them |
+| `red_bot/news.py` | Looks for news in two rounds, and chooses what the models read of them |
+| `red_bot/asknews.py` | One search on AskNews |
 | `red_bot/web.py` | Opens a web page safely |
 | `red_bot/pages.py` | Turns a page into text and tables |
 | `red_bot/series.py` | Finds in the tables the series that the question asks about |
@@ -86,7 +94,8 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | `red_bot/runner.py` | Handles one question at a time |
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `read_sources.py` | Opens the sources of 82 closed questions, to see which ones the bot can read |
-| `tests/` | Tests, with a simulated Metaculus, a simulated provider of models and a simulated web |
+| `try_news.py` | Makes two searches on the real AskNews, to check the key and the answers |
+| `tests/` | Tests, with a simulated Metaculus, provider of models, AskNews and web |
 | `ANALYSIS_PLAN.md` | How we will judge the motor at the end of the season; a draft for now |
 | `analyze.py` | Does what the plan says, on a file with the season's questions |
 | `red_bot/analysis.py` | The rules and the arithmetic behind `analyze.py` |

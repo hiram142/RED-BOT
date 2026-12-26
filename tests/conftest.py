@@ -1,5 +1,6 @@
 import pytest
 from fake_models import KEY, FakeModels
+from fake_news import FakeNews
 from fake_site import TOKEN, FakeSite, conditional, post
 from fake_web import FakeWeb
 
@@ -33,8 +34,8 @@ def start(monkeypatch):
         site = FakeSite(typical_posts() if posts is None else posts, **options)
         servers.append(site.server)
 
-        def bot(*arguments: str) -> int:
-            return main.main(list(arguments), base_url=site.url, pause=0)
+        def bot(*arguments: str, **more) -> int:
+            return main.main(list(arguments), base_url=site.url, pause=0, **more)
 
         return site, bot
 
@@ -57,6 +58,14 @@ def provider(monkeypatch):
 def three(provider) -> list[Model]:
     """Three models of the fake provider: 4 and 20 dollars per million tokens."""
     return [Model(n, f"maker/{n}", provider.url, "FAKE_KEY", 4, 20) for n in NAMES]
+
+
+@pytest.fixture
+def newsroom():
+    """A fake AskNews."""
+    fake = FakeNews()
+    yield fake
+    fake.close()
 
 
 @pytest.fixture

@@ -33,6 +33,7 @@ from red_bot.models import (
     Budget,
     ask,
     load,
+    load_guide,
 )
 from red_bot.rules import MOST_PER_QUESTION, MOST_TOKENS
 
@@ -75,6 +76,13 @@ def test_what_the_provider_receives(one, provider):
             "reasoning": {"effort": "medium"},
         }
     ]
+
+
+def test_a_model_with_shorter_answers(one, provider):
+    short = replace(one[0], tokens=2000)
+    assert short.most(PROMPT) == pytest.approx(0.004 + 0.04)
+    ask(short, PROMPT, Budget(1))
+    assert provider.asked[0]["max_tokens"] == 2000
 
 
 @pytest.mark.parametrize(
@@ -187,6 +195,12 @@ def test_it_does_not_wait_longer_than_its_patience(one, provider):
     replies = [refuses(429, Retry_After="601")]
     reply = asked(one[0], *replies, provider=provider)
     assert reply.problem == REFUSED.format(status=429)
+    assert len(provider.asked) == 1
+
+
+def test_a_call_can_have_less_patience(one, provider):
+    provider.next["maker/one"] = [refuses(429, Retry_After="30")] * 9
+    ask(one[0], PROMPT, Budget(1), patience=20)
     assert len(provider.asked) == 1
 
 
@@ -350,8 +364,22 @@ def test_the_agreed_models():
     assert opus.options["reasoning"] == {"effort": "medium"}
 
 
+def test_the_agreed_guide():
+    """The same model as one of the three, with short answers."""
+    guide = load_guide()
+    assert guide.model == "openai/gpt-6.2-sol" and guide.tokens == 2000
+    assert guide.options["reasoning"] == {"effort": "low"}
+    assert guide.most("x" * 20_000) < 0.075
+
+
+def test_a_file_without_a_guide(tmp_path):
+    file = tmp_path / "models.toml"
+    file.write_text("models = []")
+    assert load_guide(file) is None
+
+
 def test_no_provider_can_charge_more_than_what_is_kept_aside():
-    for model in load():
+    for model in [*load(), load_guide()]:
         assert model.url == "https://openrouter.ai/api/v1"
         price = {"prompt": model.input, "completion": model.output}
         assert model.options["provider"]["max_price"] == price
@@ -362,6 +390,6 @@ def test_the_three_worst_cases_fit_with_a_long_question():
 
 
 def test_the_file_has_names_of_keys_and_not_keys():
-    for model in load():
+    for model in [*load(), load_guide()]:
         assert model.key == "OPENROUTER_API_KEY"
     assert "sk-" not in models.FILE.read_text()
