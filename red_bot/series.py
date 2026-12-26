@@ -49,9 +49,12 @@ OPTIONAL = frozenset(
 )
 # But these make it another series, unless the question says them too: other ways to
 # measure the same thing, and groups of people and places that are only a part of it.
+# "Daily Treasury ... Rates" is only the name of the official page of the bond yields.
 ANOTHER = re.compile(
     r"\b(core|real(?!.time)|nominal|(?:un)?adjusted|average|mean|median|chang\w+|"
-    r"growth|monthly|annual\w*|yearly|[ymq][/o][ymq]|ratio|futures|forecasts?|"
+    r"growth|daily(?! treasury)|weekly|monthly|quarterly|annual\w*|yearly|"
+    r"[ymq][/o][ymq]|per capita|u-?[1-6]|insured|(?:long|short)[- ]term|preliminary|"
+    r"initial|continu(?:ing|ed)|headline|nonfarm|private|ratio|futures|forecasts?|"
     r"projec\w+|estimat\w+|cumulative|previous|revised|net|gross|cash|classic|men|"
     r"women|male|female|black|white|hispanic|asian|youth|teen\w*|urban|rural|"
     r"uk|united kingdom|euro area|eurozone|canada|mexico|japan|china|germany|france|"
@@ -232,7 +235,7 @@ def _is_about(column: _Column, question: NumericQuestion, title: str) -> bool:
 
 def _measures(text: str) -> set[str]:
     """The words that tell a series from a similar one, such as "core" or "12-month"."""
-    found = {word.lower() for word in ANOTHER.findall(text)}
+    found = {word.lower().replace("-", " ") for word in ANOTHER.findall(text)}
     return found | {word for word in _plain(text) if re.fullmatch(LENGTH, word)}
 
 

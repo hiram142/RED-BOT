@@ -14,7 +14,7 @@ from red_bot.pages import Table
 from red_bot.series import Found, Source, find
 
 TODAY = date(2026, 12, 25)
-DAY, MONTH = "on January 15, 2027?", "in January 2027?"
+DAY, MONTH, QUARTER = "on January 15, 2027?", "in January 2027?", "in Q1 2027?"
 WORKING = [day for day in days(60) if day.weekday() < 5]
 
 # What the question asks, its unit, the title of the right page and its column.
@@ -70,6 +70,10 @@ the water level of Lake Powell | feet | Lake Powell Water Level | Level
 MANY_MONTHS = """
 the US unemployment rate | % | Unemployment Rate | Rate
 the Black unemployment rate in the US | % | Unemployment Rate - Black or African American | Rate
+the U-6 unemployment rate in the US | % | US U-6 Unemployment Rate | Rate
+the insured unemployment rate in the US | % | US Insured Unemployment Rate | Rate
+the long-term unemployment rate in the US | % | US Long-Term Unemployment Rate | Rate
+the preliminary US unemployment rate | % | US Unemployment Rate (Preliminary) | Rate
 the Texas unemployment rate | % | Unemployment Rate in Texas | Rate
 the US labor force participation rate | % | Labor Force Participation Rate | Rate
 the annual US CPI inflation rate | % | Consumer Price Index (CPI): annual inflation rate | Rate
@@ -85,6 +89,10 @@ US new home sales | | New One Family Houses Sold: New home sales | Value
 the S&P Case-Shiller US National Home Price Index | | S&P Case-Shiller U.S. National Home Price Index | Value
 the S&P Case-Shiller 20-City Home Price Index | | S&P Case-Shiller 20-City Composite Home Price Index | Value
 """.strip().splitlines()
+MANY_QUARTERS = """
+US GDP | $ | US GDP | GDP
+US GDP per capita | $ | US GDP Per Capita | GDP
+""".strip().splitlines()
 
 
 def cases(lines: list[str], when: str, dates: list) -> list[tuple]:
@@ -99,6 +107,9 @@ def cases(lines: list[str], when: str, dates: list) -> list[tuple]:
 
 CASES = cases(MANY, DAY, WORKING)
 CASES += cases(MANY_MONTHS, MONTH, [f"{day:%B %Y}" for day in months(30)])
+# The last quarter of 2026 has not finished.
+ENDED = [f"Q{q} {year}" for year in range(2026, 2020, -1) for q in (4, 3, 2, 1)][1:]
+CASES += cases(MANY_QUARTERS, QUARTER, ENDED)
 
 
 def takes(title: str, unit: str | None, page: str, values: Table) -> bool:
