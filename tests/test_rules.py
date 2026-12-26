@@ -11,10 +11,12 @@ from forecasting_tools.data_models.data_organizer import DataOrganizer
 from red_bot.checks import NOT_A_NUMBER, problems
 from red_bot.rules import (
     ALLOWED_TOURNAMENTS,
+    CLOSED_SITES,
     MOST_PER_QUESTION,
     MOST_TRIES,
     TEST_AREA,
     NotAllowed,
+    is_closed,
 )
 from red_bot.site import Site
 
@@ -89,6 +91,13 @@ def test_bad_options_are_caught(given):
     assert problems(
         DataOrganizer.get_question_from_post_json(post(1, "multiple_choice")), given
     )
+
+
+def test_the_closed_sites_with_their_parts():
+    for site in CLOSED_SITES:
+        assert is_closed(site) and is_closed(f"data.{site}")
+        assert not is_closed(f"not{site}") and not is_closed(f"{site}.example")
+    assert not is_closed("") and not is_closed("example.com")
 
 
 def test_the_token_is_only_used_when_someone_presses_run():

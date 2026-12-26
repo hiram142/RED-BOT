@@ -61,6 +61,16 @@ def three(provider) -> list[Model]:
 
 
 @pytest.fixture
+def helper(provider) -> Model:
+    """The model of the fake provider that searches the web."""
+    options = {"reasoning": {"effort": "low"}}
+    prices = {"input": 0.12, "output": 0.6, "tokens": 2_000, "fee": 0.007}
+    return Model(
+        "search", "maker/search", provider.url, "FAKE_KEY", options=options, **prices
+    )
+
+
+@pytest.fixture
 def newsroom():
     """A fake AskNews."""
     fake = FakeNews()

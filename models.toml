@@ -11,6 +11,11 @@
 #
 # `guide` does not forecast. It chooses the words of the second search for news. It only
 # writes a few, so its answer has a lower limit: 2,000 tokens with its reasoning.
+#
+# `search` does not forecast either. OpenRouter sells its web search only through a model,
+# so this cheap one makes every search. `fee` is what a search costs on top of the tokens,
+# in dollars, with the engine that websearch.py uses (Exa). Without this table, the models
+# do not search the web. Prices of these last lines read on December 26, 2026.
 
 [[models]]
 name = "opus-5.6"
@@ -52,3 +57,15 @@ output = 12
 tokens = 2000
 options.reasoning.effort = "low"
 options.provider.max_price = { prompt = 2.4, completion = 12 }
+
+[search]
+name = "search"
+model = "openai/gpt-6-luna"
+url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+input = 0.12 # 0.1 and 0.5, or 20% more in some regions
+output = 0.6
+tokens = 2000
+fee = 0.007
+options.reasoning.effort = "low"
+options.provider.max_price = { prompt = 0.12, completion = 0.6 }

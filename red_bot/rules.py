@@ -15,8 +15,9 @@ MOST_PER_QUESTION = 0.75  # dollars, for all that one question needs in all its 
 MOST_TRIES = 6  # runs on the same question: one per half hour while it is open
 MOST_TOKENS = 9000  # in one answer, with the model's reasoning
 
-# Sites that the bot never opens, although their robots.txt allows it. The terms of the
-# first three do not allow programs like this one, and the team has not read the others.
+# Sites that the bot never opens or quotes, although their robots.txt allows it. The
+# terms of the first three do not allow programs like this one, and the team has not read
+# the others.
 CLOSED_SITES = (
     "yahoo.com",
     "stlouisfed.org",  # FRED, ALFRED and their API
@@ -24,6 +25,11 @@ CLOSED_SITES = (
     "polymarket.com",
     "manifold.markets",
 )
+
+
+def is_closed(host: str) -> bool:
+    """Whether a host is one of those sites, or a part of it."""
+    return any(f".{host}".endswith(f".{site}") for site in CLOSED_SITES)
 
 
 class NotAllowed(RuntimeError):

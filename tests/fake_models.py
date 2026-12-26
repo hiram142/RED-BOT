@@ -1,7 +1,7 @@
 """A local stand-in for a provider of AI models, so tests never pay for an answer.
 
 Fields, statuses and errors follow OpenRouter's documentation (December 2026), which
-uses the OpenAI chat format.
+uses the OpenAI chat format. A call with the web search tool gets five made-up pages.
 """
 
 import json
@@ -17,8 +17,11 @@ Reply = Callable[[BaseHTTPRequestHandler, dict], None]
 
 
 def follow(prompt: str) -> str:
-    """What a model that follows the instructions says: it fills in the last line."""
+    """What a model that follows the instructions says: it fills in the last line. If the
+    line is to search for something, it needs nothing else."""
     line = prompt.strip().splitlines()[-1]
+    if line.startswith("SEARCH"):
+        return line.replace("...", "")
     blanks = line.count("...")
     numbers = [1 / (blanks or 1)] * blanks
     if '"Yes"' in line:
@@ -33,24 +36,57 @@ def follow(prompt: str) -> str:
 def says(
     text: str | None = None,
     finish: str | None = "stop",
-    usage: dict | None = None,
+    usage: dict | Callable[[dict], dict] | None = None,
     error: dict | None = None,
+    links: list | None = None,
 ) -> Reply:
-    """An answer. Without a text, the model does what the prompt asks."""
+    """An answer. Without a text, the model does what the prompt asks. `usage` can also be
+    a function of the request."""
 
     def reply(handler, asked: dict) -> None:
         said = follow(asked["messages"][0]["content"]) if text is None else text
         message = {"role": "assistant", "content": said, "refusal": None}
+        if links is not None:
+            message["annotations"] = links
         choice = {"index": 0, "finish_reason": finish, "message": message}
         if error:
             choice["error"] = error
         spent = {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
         body = {"id": "gen-1", "object": "chat.completion", "created": 1798171200}
         body |= {"model": asked["model"], "choices": [choice]}
-        body["usage"] = {**spent, "cost": 0.01} if usage is None else usage
+        used = usage(asked) if callable(usage) else usage
+        body["usage"] = {**spent, "cost": 0.01} if used is None else used
         answer(handler, 200, body)
 
     return reply
+
+
+def wants(words: str, **options) -> Reply:
+    """A step: the model says what to search for."""
+    line = "SEARCH: " + json.dumps({"words": words})
+    return says(f"{THOUGHTS}\n\n{line}", **options)
+
+
+def page(number: int, **changes) -> dict:
+    """A page that a search found. None as a value takes the field out."""
+    cited = {
+        "url": f"https://site{number}.example/page",
+        "title": f"Page {number}",
+        "content": f"What page {number} says. [...] More of it.",
+        "start_index": 0,
+        "end_index": 30,
+    } | changes
+    cited = {name: value for name, value in cited.items() if value is not None}
+    return {"type": "url_citation", "url_citation": cited}
+
+
+def finds(*pages: dict, **options) -> Reply:
+    """A search of the web that led to these pages."""
+    spent = {"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100}
+    did = {"web_search_requests": 1, "tool_calls_requested": 1}
+    usage = {**spent, "cost": 0.0075, "server_tool_use_details": did}
+    text = "\n".join(str(p["url_citation"].get("url")) for p in pages) or "Nothing."
+    return says(text, links=[*pages], **{"usage": usage, **options})
 
 
 def sends(body, status: int = 200, **headers: str) -> Reply:
@@ -98,6 +134,7 @@ class FakeModels:
     def __init__(self):
         self.next: dict[str, list[Reply]] = defaultdict(list)  # by model, in order
         self.asked: list[dict] = []  # the body of every call that arrived
+        self.found = 0  # pages that the searches without a prepared answer found
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(self))
         self.server.closing = threading.Event()
         self.url = f"http://127.0.0.1:{self.server.server_port}/api/v1"
@@ -107,6 +144,18 @@ class FakeModels:
 
     def calls(self) -> list[str]:
         return [body["model"] for body in self.asked]
+
+    def prompts(self, model: str) -> list[str]:
+        """What a model was asked, in order."""
+        mine = [body for body in self.asked if body["model"] == model]
+        return [body["messages"][0]["content"] for body in mine]
+
+    def usual(self, asked: dict) -> Reply:
+        """The answer to a call that has none prepared."""
+        if "tools" not in asked:
+            return says()
+        self.found += 5
+        return finds(*map(page, range(self.found - 4, self.found + 1)))
 
     def close(self) -> None:
         self.server.closing.set()
@@ -124,7 +173,8 @@ def _handler(provider: FakeModels) -> type[BaseHTTPRequestHandler]:
             if self.headers.get("Authorization") != f"Bearer {KEY}":
                 return refuses(401)(self, asked)
             waiting = provider.next[asked["model"]]
-            return (waiting.pop(0) if waiting else says())(self, asked)
+            reply = waiting.pop(0) if waiting else provider.usual(asked)
+            return reply(self, asked)
 
         def log_message(self, *_):
             pass
