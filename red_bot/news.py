@@ -36,7 +36,7 @@ from red_bot.quiet import describe
 from red_bot.research import Study
 
 LEAST_NEWS = 2_000  # bytes. If they do not fit in the prompt, the bot does not search
-MOST_NEWS = 8_000  # bytes that the models that forecast get
+MOST_NEWS = 5_000  # bytes that the models that forecast get
 MOST_FOR_GUIDE = 3_000  # bytes that the guide gets
 PATIENCE = 120  # seconds for the guide, with all its tries
 

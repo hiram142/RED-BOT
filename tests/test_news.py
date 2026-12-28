@@ -264,7 +264,7 @@ def test_models_that_cost_nothing(forecast, provider, newsroom, three):
 
 
 def test_the_agreed_sizes():
-    assert (LEAST_NEWS, MOST_FOR_GUIDE, MOST_NEWS) == (2_000, 3_000, 8_000)
+    assert (LEAST_NEWS, MOST_FOR_GUIDE, MOST_NEWS) == (2_000, 3_000, 5_000)
 
 
 # ------------------------------------------------------------------- the text of them

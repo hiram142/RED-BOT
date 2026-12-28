@@ -13,6 +13,7 @@ from fake_models import (
     hangs_up,
     never_ends,
     never_starts,
+    page,
     refuses,
     says,
     sends,
@@ -34,6 +35,7 @@ from red_bot.models import (
     ask,
     load,
     load_guide,
+    load_search,
 )
 from red_bot.rules import MOST_PER_QUESTION, MOST_TOKENS
 
@@ -103,6 +105,24 @@ def test_an_answer_that_is_not_whole_is_not_used_or_asked_again(
     got = asked(one[0], reply, provider=provider)
     assert (got.text, got.problem) == ("", problem)
     assert len(provider.asked) == 1
+
+
+def test_the_reply_says_how_much_the_model_read(one, provider):
+    assert asked(one[0], provider=provider).read == 1000
+    assert asked(one[0], says("Text", usage={}), provider=provider).read == 0
+    assert asked(one[0], refuses(400), provider=provider).read == 0
+
+
+def test_what_a_search_tool_found_comes_with_the_reply(one, provider):
+    found = [page(1), "not a page", page(2)]
+    for reply in (says("Text", links=found), says("Half", "length", links=found)):
+        assert asked(one[0], reply, provider=provider).links == tuple(found)
+
+
+@pytest.mark.parametrize("links", [None, {}, {"a": 1}, "text", 7, True])
+def test_a_reply_without_a_list_of_pages_has_none(one, provider, links):
+    reply = asked(one[0], says("Text", links=links), provider=provider)
+    assert (reply.text, reply.links) == ("Text", ())
 
 
 def test_a_cut_answer_still_costs(one, provider):
@@ -267,6 +287,51 @@ def test_no_text_has_more_tokens_than_bytes(one):
     assert one[0].most("") == pytest.approx(0.18)
 
 
+def test_the_bot_can_know_better_how_much_a_model_reads(one, provider):
+    """The provider counts tokens, and most texts have fewer than bytes."""
+    model, most = one[0], 0.18 + 0.001
+    assert model.most(250) == pytest.approx(most)
+    for reply in (hangs_up, sends(b"not json"), says("Text", usage={})):
+        provider.next[model.model] = [reply]
+        budget = Budget(most)
+        assert ask(model, PROMPT, budget, size=250).cost == pytest.approx(most)
+        assert budget.left == pytest.approx(0)
+    provider.next[model.model] = [refuses(500), refuses(400)]
+    assert ask(model, PROMPT, Budget(1), size=250).cost == pytest.approx(0.001)
+    assert ask(model, PROMPT, Budget(most), size=251).problem == NO_MONEY
+    assert ask(model, PROMPT, Budget(0.18), size=0).problem is None
+
+
+@pytest.mark.parametrize(
+    ("said", "cost"),
+    [
+        ({"cost": 0.05}, 0.05),
+        # Without the fee in its cost, or without a cost, ours counts.
+        ({"cost": 0.01}, 0.004 + 0.01 + 0.007),
+        ({"cost": 0}, 0.004 + 0.01 + 0.007),
+        ({}, 0.004 + 0.01 + 0.007),
+    ],
+)
+def test_the_fee_of_a_tool_always_counts(one, provider, said, cost):
+    model = replace(one[0], fee=0.007)
+    usage = {"prompt_tokens": 1000, "completion_tokens": 500, **said}
+    reply = asked(model, says("Text", usage=usage), provider=provider)
+    assert reply.cost == pytest.approx(cost)
+
+
+def test_the_fee_is_part_of_the_worst_case(one, provider):
+    model = replace(one[0], fee=0.007)
+    assert model.most(PROMPT) == pytest.approx(MOST + 0.007)
+    assert asked(model, provider=provider, budget=Budget(MOST)).problem == NO_MONEY
+    for reply in (hangs_up, sends(b"not json"), says("Text", usage={})):
+        got = asked(model, reply, provider=provider, budget=Budget(MOST + 0.007))
+        assert got.cost == pytest.approx(MOST + 0.007)
+    # A tool can fail after the model wrote something.
+    got = asked(model, refuses(500), refuses(400), provider=provider)
+    assert got.cost == pytest.approx(MOST + 0.007)
+    assert asked(model, refuses(400), provider=provider).cost == 0
+
+
 def test_a_call_that_could_go_over_the_limit_is_not_made(one, provider):
     reply = asked(one[0], provider=provider, budget=Budget(MOST - 0.001))
     assert (reply.problem, reply.cost) == (NO_MONEY, 0)
@@ -372,14 +437,23 @@ def test_the_agreed_guide():
     assert guide.most("x" * 20_000) < 0.075
 
 
-def test_a_file_without_a_guide(tmp_path):
+def test_the_agreed_helper_that_searches_the_web():
+    """A cheap model, because the bot only uses it to make the search."""
+    helper = load_search()
+    assert (helper.model, helper.fee) == ("openai/gpt-6-luna", 0.007)
+    assert helper.options["reasoning"] == {"effort": "low"}
+    assert helper.tokens == 2000
+
+
+def test_a_file_with_only_the_models_that_forecast(tmp_path):
     file = tmp_path / "models.toml"
     file.write_text("models = []")
     assert load_guide(file) is None
+    assert load_search(file) is None
 
 
 def test_no_provider_can_charge_more_than_what_is_kept_aside():
-    for model in [*load(), load_guide()]:
+    for model in [*load(), load_guide(), load_search()]:
         assert model.url == "https://openrouter.ai/api/v1"
         price = {"prompt": model.input, "completion": model.output}
         assert model.options["provider"]["max_price"] == price
@@ -390,6 +464,6 @@ def test_the_three_worst_cases_fit_with_a_long_question():
 
 
 def test_the_file_has_names_of_keys_and_not_keys():
-    for model in [*load(), load_guide()]:
+    for model in [*load(), load_guide(), load_search()]:
         assert model.key == "OPENROUTER_API_KEY"
     assert "sk-" not in models.FILE.read_text()

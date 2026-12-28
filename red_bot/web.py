@@ -25,7 +25,7 @@ import urllib3
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-from red_bot.rules import CLOSED_SITES
+from red_bot.rules import is_closed
 
 NAME = "RED-BOT"  # what robots.txt can call this bot
 HEADERS = {
@@ -230,7 +230,7 @@ def _check(url: str) -> str:
     host = (parts.hostname or "").rstrip(".")
     if not HOST.fullmatch(host):
         raise Unread(NOT_WEB)
-    if any(f".{host}".endswith(f".{site}") for site in CLOSED_SITES):
+    if is_closed(host):
         raise Unread(CLOSED)
     return host
 

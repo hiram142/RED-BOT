@@ -16,7 +16,9 @@ from red_bot import (
     research,
     rules,
     series,
+    steps,
     web,
+    websearch,
 )
 
 ROOT = Path(__file__).parent.parent
@@ -52,6 +54,12 @@ README = (ROOT / "README.md").read_text("utf-8")
         f"the last {asknews.ARCHIVE // 24} days with words that",
         f"at most {news.MOST_NEWS:,} bytes of them",
         f"a correlation over {series.REPEATS}",
+        f"each model can search the web at most {steps.MOST_STEPS} times",
+        f"a short answer of at most {steps.STEP_TOKENS:,} tokens",
+        f"a lower limit of tokens, but never under {steps.LEAST_TOKENS:,}",
+        f"with {steps.EFFORT} reasoning effort",
+        f"A search gives at most {websearch.MOST_RESULTS} results "
+        f"and {websearch.MOST_BYTES:,} bytes",
     ],
 )
 def test_the_plan_has_the_numbers_of_the_code(words):
@@ -67,6 +75,20 @@ def test_the_plan_has_the_reasoning_effort_of_the_models():
 def test_the_readme_has_the_credits_of_a_question():
     assert sum(asknews.CREDITS.values()) == 6
     assert "Each question spends six of the credits" in README
+
+
+def test_the_readme_has_the_limits_of_the_searches():
+    assert steps.MOST_STEPS == 3
+    assert "on the web before it forecasts, at most three times" in README
+    assert f"never of less than {steps.LEAST_TOKENS:,} tokens" in README
+    assert websearch.WebSearch(models.load_search()).most < 0.02
+    assert "try_search.py               # costs less than two cents" in README
+
+
+def test_the_readme_has_a_line_for_each_file():
+    files = [*ROOT.glob("*.py"), *(ROOT / "red_bot").glob("[!_]*.py")]
+    for file in files:
+        assert f"| `{file.relative_to(ROOT).as_posix()}` |" in README
 
 
 def test_the_readme_has_the_limits_of_a_page():

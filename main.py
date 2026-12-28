@@ -10,12 +10,13 @@ from red_bot.quiet import describe, hide_library_messages
 
 hide_library_messages()  # first, because the library also logs while it loads
 
-from red_bot import ensemble, models, news, research
+from red_bot import ensemble, models, news, research, steps
 from red_bot.asknews import KEY, URL, AskNews
 from red_bot.rules import QUESTION_TYPES
 from red_bot.runner import Result, fixed, run
 from red_bot.site import API_URL, Site
 from red_bot.web import Web
+from red_bot.websearch import WebSearch
 
 
 def read_options(arguments: list[str] | None) -> argparse.Namespace:
@@ -64,15 +65,19 @@ def main(
     if options.models:
         chosen = models.load(options.models)
         guide = models.load_guide(options.models)
-        keys = {model.key for model in [*chosen, *([guide] if guide else [])]}
+        helper = models.load_search(options.models)
+        keys = {model.key for model in [*chosen, guide, helper] if model}
         if missing := sorted(k for k in keys if not os.environ.get(k, "").strip()):
             print(f"{', '.join(missing)} is not set. Nothing was done.")
             return 2
         study = research.reader(Web())
+        web = WebSearch(helper) if helper else None
         search = ensemble.no_news
         if key := os.environ.get(KEY, "").strip():
             search = partial(news.look, service=AskNews(key, news_url), guide=guide)
-        make = partial(ensemble.forecast, models=chosen, study=study, search=search)
+        make = partial(
+            ensemble.forecast, models=chosen, study=study, search=search, web=web
+        )
         least = partial(ensemble.least, models=chosen, study=study)
         source = f"forecasts from {len(chosen)} AI models"
 
@@ -81,6 +86,8 @@ def main(
     print("Mode:", "publish" if options.publish else "dry run, nothing is sent")
     if options.models:
         print("News:", "AskNews" if key else f"none, because {KEY} is not set")
+        most = f"at most {steps.MOST_STEPS} searches of each model on each question"
+        print("Web:", most if web else "no searches")
     site = Site(token, base_url, pause)
     try:
         if site.account().get("is_bot") is False:

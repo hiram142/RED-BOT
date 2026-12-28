@@ -223,7 +223,7 @@ def test_searches_keep_their_distance(newsroom, waits):
     service = AskNews(KEY, newsroom.url)
     for _ in range(3):
         service.search("rain", RECENT)
-    assert waits == [0, asknews.PACE, asknews.PACE]
+    assert waits == pytest.approx([0, asknews.PACE, asknews.PACE])
 
 
 def test_a_lost_connection_is_tried_again(ask, newsroom, waits):

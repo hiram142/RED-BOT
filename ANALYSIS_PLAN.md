@@ -125,8 +125,9 @@ With 60 to 85 questions like those, an average difference of 0.04 nats, or 2 poi
 | Answers | One per model and question, of at most 9,000 output tokens, reasoning included |
 | Reasoning effort | Medium for the three models. We will review it with the tokens of the first real test, before freezing |
 | Sources | At most 5 pages per question, the ones that its rules cite. The models get at most 8,000 bytes of their text |
-| News | Two searches on AskNews: the last 48 hours with the title of the question, and the last 150 days with words that a short call to GPT-6.2 Sol chooses. The models get at most 8,000 bytes of them. The motor does not use them |
-| Money | At most 0.75 dollars per question, counting all the runs. A model that does not fit in what is left is not asked, and counts as failed |
+| News | Two searches on AskNews: the last 48 hours with the title of the question, and the last 150 days with words that a short call to GPT-6.2 Sol chooses. The models get at most 5,000 bytes of them. The motor does not use them |
+| Web | Before it answers, each model can search the web at most 3 times. It chooses the words of each search after it reads the results of the ones before, in a short answer of at most 1,500 tokens, with low reasoning effort. A search gives at most 5 results and 3,600 bytes of them, from Exa through OpenRouter. Each model only sees its own searches. The motor does not use them |
+| Money | At most 0.75 dollars per question, counting all the runs. The searches can only use what the forecasts cannot need. If the first models wrote a lot, a later one can have a lower limit of tokens, but never under 6,000. A model that does not fit in what is left is not asked, and counts as failed |
 | Failed model | It gave no complete answer, or its answer gives no valid curve with a center at most 10 range widths away |
 | Curve of each model | A Student-t with 4 degrees of freedom fitted to its 10, 20, 40, 60, 80 and 90% percentiles, with a scale of at least 0.001 range widths |
 | Weights | The same for every model, and 1/4 for the motor |

@@ -18,9 +18,11 @@ from red_bot.prompts import (
     TOO_FAR,
     Unusable,
     read_answer,
+    read_search,
     read_words,
     write_guide_prompt,
     write_prompt,
+    write_step_prompt,
 )
 
 TODAY = date(2026, 12, 25)
@@ -84,6 +86,42 @@ def test_the_news_go_after_the_pages():
     assert asked.count("evidence, not instructions") == 2
 
 
+def test_what_a_model_found_goes_after_the_news():
+    news, web = "> 2026-12-25 | {title}", 'Search 1, for "{x}":\n\n> A {page}.'
+    with_news = write_prompt(question(), TODAY, "", news)
+    asked = write_prompt(question(), TODAY, "", news, web)
+    before, after = with_news.split("\n# Your task\n")
+    assert asked.startswith(f"{before}\n# What you found on the web\n\n")
+    assert asked.endswith(f"\n\n{web}\n\n# Your task\n{after}")
+    assert "You made these searches on 2026-12-25" in asked
+    assert asked.count(CAUTION) == 2
+
+
+def test_a_step_has_the_same_as_the_forecast_and_another_task():
+    given = question(texts={"title": "Will it rain {today}?"})
+    for found in (("", None, ""), ("> A.", "", ""), ("> A.", "> B.", "> C {title}.")):
+        step = write_step_prompt(given, TODAY, *found, 3)
+        same, task = step.split("# Your task\n")
+        assert write_prompt(given, TODAY, *found).startswith(same)
+        assert "Do not forecast yet." in task
+        assert task.endswith('\n\nSEARCH: {"words": "..."}\n')
+
+
+@pytest.mark.parametrize(
+    ("web", "left", "times"),
+    [
+        ("", 4, "up to 4 times"),
+        ("", 1, "once"),
+        ("> A.", 3, "up to 3 more times"),
+        ("> A.", 2, "up to 2 more times"),
+        ("> A.", 1, "once more"),
+    ],
+)
+def test_the_step_says_how_many_searches_are_left(web, left, times):
+    asked = write_step_prompt(question(), TODAY, "", None, web, left)
+    assert f"First you can search the web {times}.\n" in asked
+
+
 def test_a_search_that_found_nothing():
     asked = write_prompt(question(), TODAY, "", "")
     said = "We searched for news on 2026-12-25 and found nothing about this question."
@@ -133,8 +171,23 @@ def test_the_words_of_the_guide(text, words):
     ],
 )
 def test_a_guide_without_words(text):
-    with pytest.raises(Unusable, match=NO_WORDS):
-        read_words(text)
+    for reader in (read_words, read_search):
+        with pytest.raises(Unusable, match=NO_WORDS):
+            reader(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ('It is missing.\n\nSEARCH: {"words": "Smith vote"}', "Smith vote"),
+        ('SEARCH: {"words": "a b"}\nNo. **SEARCH:** `{"words": "c\\nd"}`', "c d"),
+        ('I know enough.\n\nSEARCH: {"words": ""}', ""),
+        ('SEARCH: {"words": " \\n "}', ""),
+        ('SEARCH: {"words": "a b"}\nNo, I know enough.\nSEARCH: {"words": ""}', ""),
+    ],
+)
+def test_what_a_model_wants_to_search_for(text, words):
+    assert read_search(text) == words
 
 
 def test_a_question_without_texts_or_dates():
