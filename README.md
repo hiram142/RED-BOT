@@ -40,9 +40,13 @@ The log shows the tokens and the cost of each model, never its forecast. To chan
 
 Before it asks them, the bot opens the pages that the rules of the question cite, five at most. The models get the parts that have to do with the question. If a page fails, the bot goes on without it, and the log says why.
 
-Many questions about the yields of the U.S. Treasury cite FRED, which the bot does not open. If a question names one of them, such as the 10-year yield, the bot reads the official numbers in the [file of the Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve), and the models get the last ones. If the question is about a number, and its rules say that one of these decides it, the [statistical motor](ANALYSIS_PLAN.md) joins the average. The motor only takes numbers from sources that the team has approved, one by one, and this is the first.
+Many questions about the yields of the U.S. Treasury cite FRED, which the bot does not open. If a question names one of them, such as the 10-year yield, the bot reads the official numbers in the [file of the Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve), and the models get the last ones. If the question is about a number, and its rules say that one of these decides it, the [statistical motor](ANALYSIS_PLAN.md) joins the average. The motor only takes numbers from sources that the team has approved, one by one, and this is the first. To check it with closed questions, without any key:
 
-To see which pages the bot can read, press **Run workflow** in **Actions → Read the sources of closed questions**. It opens the sources of 82 closed questions. It needs no secret and asks no model. On a computer:
+```
+uv run python try_treasury.py
+```
+
+To see which pages the bot can read, press **Run workflow** in **Actions → Read the sources of closed questions**. It opens the sources of 82 closed questions, and it also makes the check of the Treasury. It needs no secret and asks no model. On a computer:
 
 ```
 uv run python read_sources.py
@@ -109,6 +113,7 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | `red_bot/runner.py` | Handles one question at a time |
 | `red_bot/quiet.py` | Keeps private text out of the logs |
 | `read_sources.py` | Opens the sources of 82 closed questions, to see which ones the bot can read |
+| `try_treasury.py` | Checks the yields of the Treasury with closed questions, on the real file |
 | `try_news.py` | Makes two searches on the real AskNews, to check the key and the answers |
 | `try_search.py` | Makes one search of the web on the real OpenRouter, to check the key and the answer |
 | `tests/` | Tests, with a simulated Metaculus, provider of models, AskNews and web |
