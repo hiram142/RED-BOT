@@ -8,7 +8,7 @@ from fake_site import NOTE, post
 from fake_web import gives
 from forecasting_tools.data_models.data_organizer import DataOrganizer
 
-from red_bot import ensemble, motor, research
+from red_bot import ensemble, motor, research, treasury
 from red_bot.models import load
 from red_bot.motor import Kind, Predictive, Rejection
 from red_bot.prompts import write_prompt
@@ -19,16 +19,27 @@ from red_bot.runner import NOT_ENOUGH, TRIED
 from red_bot.spending import Spending, write
 
 PAGE = "http://example.com/acme"
+FRED = "https://fred.stlouisfed.org/series/DGS10"
 TODAY = datetime.now(UTC).date()
-WHEN = TODAY + timedelta(3)
-TITLE = f"What will ACME close at on {WHEN:%B} {WHEN.day}, {WHEN.year}?"
+WHEN = TODAY + timedelta({4: 3, 5: 2}.get(TODAY.weekday(), 1))  # the next weekday
+DAY = f"{WHEN:%B} {WHEN.day}, {WHEN.year}"
+TITLE = f"What will ACME close at on {DAY}?"
+YIELD = f"What will the 10-year Treasury yield be on {DAY}?"
+
+
+def about(title: str, page: str) -> list[dict]:
+    """The usual posts, but the one about a number cites a page."""
+    first, *others = typical_posts()
+    first["question"] |= {"title": title, "resolution_criteria": f"See {page}."}
+    return [first, *others]
 
 
 def about_acme() -> list[dict]:
-    """The usual posts, but the one about a number cites a page."""
-    first, *others = typical_posts()
-    first["question"] |= {"title": TITLE, "resolution_criteria": f"See {PAGE}."}
-    return [first, *others]
+    return about(TITLE, PAGE)
+
+
+def about_yields() -> list[dict]:
+    return about(YIELD, FRED)
 
 
 def acme(count: int = 40) -> str:
@@ -48,7 +59,8 @@ def explained(site, number: int = 1) -> str:
     return text
 
 
-def test_a_question_with_a_page_and_a_series(run, provider, internet, capsys):
+def test_a_question_with_a_page(run, provider, internet, capsys):
+    """The page has a series, but the motor does not take it from any page."""
     internet.pages[PAGE] = gives(acme())
     site, bot = run(about_acme())
     assert bot("--publish") == 0
@@ -61,24 +73,50 @@ def test_a_question_with_a_page_and_a_series(run, provider, internet, capsys):
     text = explained(site)
     assert text.startswith(
         "This forecast is the average of 3 of 3 AI models.\n\n"
-        f"{ensemble.MOTOR}\n\n{ensemble.SOURCES}\n- <{PAGE}>\n\n## one\n\n"
+        f"{ensemble.SOURCES}\n- <{PAGE}>\n\n## one\n\n"
+    )
+    assert (read(text).motor, read(text).series) == (None, None)
+
+    # The log is public. It says how it went, and nothing else.
+    out = capsys.readouterr().out
+    none = f"series: none, {treasury.NOT_APPROVED}"
+    assert f"        sources: 1 of 1 read\n        {none}\n" in out
+    assert "sources: 0 of 0 read" in out
+    for private in ("ACME", "anvils", "example.com", "http", "41.71", "Close"):
+        assert private not in out
+
+
+def test_a_question_with_an_official_series(run, provider, official, capsys):
+    """It cites FRED, which the bot does not open."""
+    official.publish(TODAY - timedelta(1))
+    site, bot = run(about_yields())
+    assert bot("--publish") == 0
+
+    prompts = [body["messages"][0]["content"] for body in provider.asked]
+    with_yields = [prompt for prompt in prompts if "> Date | 10 Yr\n" in prompt]
+    assert len(with_yields) == 3 and all(YIELD in prompt for prompt in with_yields)
+    assert all(f"\n{treasury.NOTE}\n" in prompt for prompt in with_yields)
+
+    text = explained(site)
+    files = [a for a in official.web.asked if not a.endswith("/robots.txt")]
+    listed = "".join(f"\n- <{file}>" for file in files)
+    assert text.startswith(
+        "This forecast is the average of 3 of 3 AI models.\n\n"
+        f"{ensemble.MOTOR}\n\n{ensemble.SOURCES}{listed}\n\n## one\n\n"
     )
     record = read(text)
-    assert isinstance(record.motor, Predictive)
-    assert (record.series, record.kind) == (
-        "example.com/acme close | units",
-        Kind.PRICE,
-    )
-    asked = DataOrganizer.get_question_from_post_json(about_acme()[0])
+    assert isinstance(record.motor, Predictive) and record.kind == Kind.RATE
+    assert record.series == "daily treasury par yield curve rates 10 yr | percent"
+    asked = DataOrganizer.get_question_from_post_json(about_yields()[0])
     pair = record.rebuild(asked)
     (sent,) = site.question(5001)["my_forecasts"]["history"]
     assert sent["forecast_values"] == pair.with_motor != pair.llm_only
 
-    # The log is public. It says how it went, and nothing else.
     out = capsys.readouterr().out
-    assert "        sources: 1 of 1 read\n        series: found\n" in out
-    assert "sources: 0 of 0 read" in out
-    for private in ("ACME", "anvils", "example.com", "http", "41.71", "Close"):
+    closed = "sources: 0 of 1 read (the team has not approved its site)"
+    for line in (closed, "official yields: read", "series: found"):
+        assert out.count(f"        {line}\n") == 1
+    for private in ("Treasury", "treasury", "10 Yr", "http", "FRED", "DGS10"):
         assert private not in out
 
 
@@ -89,22 +127,20 @@ def test_the_pages_of_each_question_are_read_once(run, provider, internet):
     assert internet.asked == ["http://example.com/robots.txt", PAGE]
 
 
-def test_a_series_that_the_motor_refuses_is_in_the_record(run, internet, capsys):
-    page = acme()
-    page = page.replace(str(TODAY - timedelta(4)), str(TODAY - timedelta(5)))
-    internet.pages[PAGE] = gives(page)
-    site, bot = run(about_acme())
+def test_a_series_that_the_motor_refuses_is_in_the_record(run, official, capsys):
+    """The last value is far away from the range of the question."""
+    known = {("10 Yr", TODAY - timedelta(n)): "480" for n in range(400)}
+    official.publish(TODAY - timedelta(1), known)
+    site, bot = run(about_yields())
     assert bot("--publish") == 0
     text = explained(site)
     record = read(text)
-    assert record.motor == Rejection(2, motor.SAME_DATE)
-    assert record.series == "example.com/acme close | units"
+    assert record.motor == Rejection(3, motor.FAR)
+    assert record.series == "daily treasury par yield curve rates 10 yr | percent"
     assert ensemble.MOTOR not in text
-    asked = DataOrganizer.get_question_from_post_json(about_acme()[0])
+    asked = DataOrganizer.get_question_from_post_json(about_yields()[0])
     assert record.rebuild(asked).with_motor is None
-    assert "series: left out by rule 2, two values share a date" in (
-        capsys.readouterr().out
-    )
+    assert f"series: left out by rule 3, {motor.FAR}" in capsys.readouterr().out
 
 
 def test_a_page_that_fails_does_not_stop_the_forecast(run, provider, internet, capsys):
@@ -115,7 +151,14 @@ def test_a_page_that_fails_does_not_stop_the_forecast(run, provider, internet, c
     assert read(explained(site)).motor is None
     out = capsys.readouterr().out
     assert "sources: 0 of 1 read (the site answered with error 404)" in out
-    assert "series: none, no table has 13 values with their dates" in out
+
+
+def test_a_treasury_that_fails_does_not_stop_the_forecast(run, provider, official):
+    official.give(TODAY.year, "Something else")
+    site, bot = run(about_yields())
+    assert bot("--publish") == 0
+    assert len(provider.asked) == 12
+    assert read(explained(site)).motor is None
 
 
 def test_the_sources_are_read_before_the_money_is_set_aside(run, provider, internet):

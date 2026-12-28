@@ -15,7 +15,7 @@ the money allows, up to the limit of the team. That is nearly always all of them
 the others hardly ever write all that they can.
 
 Nothing here stops a forecast either. If a step or a search fails, the model forecasts
-with the cited pages, the news and what it found before. The log says why, and how many
+with the sources, the news and what it found before. The log says why, and how many
 searches there were, but never what they were about.
 """
 

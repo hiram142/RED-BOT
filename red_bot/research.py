@@ -1,8 +1,9 @@
 """What the bot finds out about a question before it asks the models.
 
-It opens the pages that the rules of the question cite, because they decide the answer.
-From them it takes a short text for the models and, if a table has it, the series for
-the statistical motor. It asks no AI model and needs no key.
+It opens the pages that the rules of the question cite, because they decide the answer,
+and takes from them a short text for the models. The series for the statistical motor
+only comes from the sources that the team has approved, and today that is only the
+Treasury. It asks no AI model and needs no key.
 
 A page can say anything and fail in any way, so nothing here stops a forecast. A page
 that fails is left out, and the log says why, without its address or its text.
@@ -20,11 +21,12 @@ from urllib.parse import urlsplit
 
 from forecasting_tools.data_models.questions import MetaculusQuestion, NumericQuestion
 
+from red_bot import treasury
 from red_bot.motor import Kind, Predictive, Rejection, evaluate, run_motor
 from red_bot.pages import Document, Table, read, words
 from red_bot.quiet import describe
 from red_bot.record import series_name
-from red_bot.series import Source, dates_of, find
+from red_bot.series import Found, dates_of
 from red_bot.web import Unread, Web
 
 OWN = "metaculus.com"  # the site of the questions needs a key, and is never a source
@@ -70,6 +72,7 @@ class _Opened:
     cited: str  # its address in the question
     url: str  # where it was in the end
     document: Document
+    note: str = ""  # what the bot itself says about it
 
 
 def reader(web: Web) -> Callable[[MetaculusQuestion], Study]:
@@ -88,11 +91,22 @@ def reader(web: Web) -> Callable[[MetaculusQuestion], Study]:
 def study(question: MetaculusQuestion, web: Web, today: date) -> Study:
     found = Study()
     try:
-        opened, results = _open(links(question)[:MOST_PAGES], web)
-        found = Study(pages=tuple(results.items()), notes=(_summary(results),))
+        cited = links(question)
+        opened, results = _open(cited[:MOST_PAGES], web)
+        notes, yields = [_summary(results)], None
+        if names := treasury.named(question):
+            yields, how = _read_yields(names, web, today)
+            notes.append(f"official yields: {how}")
+        if yields:
+            file, table = yields.files[0], Document(treasury.TITLE, (yields.table,))
+            # It is short, so it goes first and leaves the rest of the room to the others.
+            opened.insert(0, _Opened(file, file, table, treasury.NOTE))
+            results = dict.fromkeys(yields.files, READ) | results
+        found = Study(pages=tuple(results.items()), notes=tuple(notes))
         found = replace(found, text=_text(opened, question))
         if isinstance(question, NumericQuestion):
-            found = _add_series(found, question, opened, today)
+            result = treasury.find_series(question, cited, yields, today)
+            found = _add_series(found, question, result)
     except Exception as error:  # the models can still answer
         note = f"sources: {BROKEN}, {describe(error)}"
         found = replace(found, notes=(*found.notes, note))
@@ -129,11 +143,19 @@ def _open(cited: list[str], web: Web) -> tuple[list[_Opened], dict[str, str]]:
     return list(opened.values()), results
 
 
-def _add_series(
-    found: Study, question: NumericQuestion, opened: list[_Opened], today: date
-) -> Study:
-    sources = [Source(p.url, p.document.title, p.document.tables()) for p in opened]
-    result = find(question, sources, today)
+def _read_yields(
+    names: tuple[str, ...], web: Web, today: date
+) -> tuple[treasury.Yields | None, str]:
+    """The official yields with those names, and READ or why it could not read them."""
+    try:
+        return treasury.look(names, web, today), READ
+    except Unread as reason:
+        return None, str(reason)
+    except Exception as error:
+        return None, f"{BROKEN}, {describe(error)}"
+
+
+def _add_series(found: Study, question: NumericQuestion, result: Found | str) -> Study:
     if isinstance(result, str):
         return replace(found, notes=(*found.notes, f"series: none, {result}"))
     series, target = result.series, result.target
@@ -208,7 +230,7 @@ def _text(opened: list[_Opened], question: MetaculusQuestion) -> str:
     """
     parts, left = [], MOST_TEXT
     for place, page in enumerate(opened):
-        heading = f"Page: {page.cited}\n"
+        heading = f"Page: {page.cited}\n" + (f"{page.note}\n" if page.note else "")
         if absent := missing(page.document, question):
             heading += f"What we could read of it never says: {', '.join(absent)}\n"
         room = left // (len(opened) - place) - len(heading.encode()) - 3
