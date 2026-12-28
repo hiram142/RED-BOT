@@ -2,9 +2,11 @@ import pytest
 from fake_models import KEY, FakeModels
 from fake_news import FakeNews
 from fake_site import TOKEN, FakeSite, conditional, post
+from fake_treasury import FakeTreasury
 from fake_web import FakeWeb
 
 import main
+from red_bot import treasury
 from red_bot.models import Model
 
 NAMES = ["one", "two", "three"]  # of the models
@@ -84,6 +86,14 @@ def internet(monkeypatch):
     fake = FakeWeb(monkeypatch)
     yield fake
     fake.close()
+
+
+@pytest.fixture
+def official(internet, monkeypatch):
+    """The Treasury, on this computer. The simulated web has no secure addresses."""
+    file = treasury.FILE.replace("https://", "http://")
+    monkeypatch.setattr(treasury, "FILE", file)
+    return FakeTreasury(internet)
 
 
 @pytest.fixture

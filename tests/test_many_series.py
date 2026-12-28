@@ -1,4 +1,4 @@
-"""Every question against the page of every other one.
+"""Every question against the source of every other one.
 
 A series that is not the right one is the worst mistake, so these questions come in
 groups that are easy to confuse. The titles look like real ones, and the values are
@@ -8,10 +8,10 @@ invented.
 from datetime import date
 
 import pytest
-from test_series import days, months, noise, question, table
+from test_series import days, months, noise, question, source, table
 
 from red_bot.pages import Table
-from red_bot.series import Found, Source, find
+from red_bot.series import Found, find
 
 TODAY = date(2026, 12, 25)
 DAY, MONTH, QUARTER = "on January 15, 2027?", "in January 2027?", "in Q1 2027?"
@@ -113,8 +113,8 @@ CASES += cases(MANY_QUARTERS, QUARTER, ENDED)
 
 
 def takes(title: str, unit: str | None, page: str, values: Table) -> bool:
-    source = Source("http://a.com/", page, (values,))
-    return isinstance(find(question(title, unit=unit), [source], TODAY), Found)
+    found = find(question(title, unit=unit), [source(page, values)], TODAY)
+    return isinstance(found, Found)
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case[2])
@@ -127,7 +127,7 @@ def test_only_its_own_page_answers_a_question(case):
 
 def test_all_the_pages_at_the_same_time():
     """A question in a group can cite the pages of all the others."""
-    sources = [Source("http://a.com/", page, (values,)) for *_, page, values in CASES]
+    sources = [source(page, values) for *_, page, values in CASES]
     for title, unit, page, values in CASES:
         found = find(question(title, unit=unit), sources, TODAY)
         newest = float(values.rows[1][1])

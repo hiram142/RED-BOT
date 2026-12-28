@@ -130,7 +130,7 @@ SEARCH: {{"words": "..."}}
 """
 
 PAGES = """
-# What the cited pages say
+# What the sources say
 
 We opened these pages on {today}. {caution}
 
@@ -197,7 +197,7 @@ def write_prompt(
 ) -> str:
     """What the bot asks the models that forecast.
 
-    `pages` has the text of the pages that the question cites, and `news` that of the
+    `pages` has the text of the sources that the bot read, and `news` that of the
     articles. Without a search for news it is None, and if nothing was found it is empty.
     `web` has what the model itself found on the web, if it looked for something.
     """

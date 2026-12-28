@@ -4,10 +4,11 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fake_site import post
+from fake_treasury import number
 from fake_web import gives, moves
 from forecasting_tools.data_models.data_organizer import DataOrganizer
 
-from red_bot import motor, research, series, web
+from red_bot import motor, research, series, treasury, web
 from red_bot.motor import Kind, Predictive, Rejection
 from red_bot.research import BROKEN, EMPTY, MOST_TEXT, NO_TIME, READ, links, study
 from red_bot.web import Web
@@ -324,70 +325,166 @@ def test_a_page_that_the_bot_cannot_understand(internet, monkeypatch):
     assert "ACME" in found.text
 
 
-@pytest.mark.parametrize("part", ["links", "_text", "find"])
+@pytest.mark.parametrize("part", ["links", "_text", "_add_series"])
 def test_an_error_of_the_bot_does_not_stop_it(internet, monkeypatch, part):
     internet.pages[PAGE] = gives(html("ACME", LONG))
     monkeypatch.setattr(research, part, lambda *_: 1 / 0)
     found = study(question("numeric"), Web(), TODAY)
     assert found.motor is None
-    assert bool(found.text) is (part == "find")  # it keeps what it already had
+    assert bool(found.text) is (part == "_add_series")  # it keeps what it already had
     first = () if part == "links" else ("sources: 1 of 1 read",)
     assert found.notes == (*first, f"sources: {BROKEN}, ZeroDivisionError")
 
 
+# ------------------------------------------------------------- the official yields
+
+FRED = "https://fred.stlouisfed.org/series/DGS10"
+YIELD = "What will the 10-year Treasury yield be on January 4, 2027?"
+YESTERDAY = TODAY - timedelta(1)
+
+
+def test_the_last_yields_for_the_models(official):
+    """Also if the question is not about a number, and it cites a closed site."""
+    official.publish(YESTERDAY)
+    asked = question(title="Will the 10-year Treasury yield be over 5%?", rules=FRED)
+    found = study(asked, Web(), TODAY)
+    files = [treasury.FILE.format(year=year) for year in (2026, 2025)]
+    assert found.pages == ((files[0], READ), (files[1], READ), (FRED, web.CLOSED))
+    assert found.notes == (
+        f"sources: 0 of 1 read ({web.CLOSED})",
+        "official yields: read",
+    )
+    heading, quoted = found.text.split("\n\n")
+    assert heading == f"Page: {files[0]}\n{treasury.NOTE}"
+    title, names, *rows = quoted.splitlines()
+    assert (title, names) == (f"> {treasury.TITLE}", "> Date | 10 Yr")
+    days = [TODAY - timedelta(n) for n in range(1, 30)]
+    days = [day for day in days if day.weekday() < 5][: research.MOST_ROWS]
+    assert rows == [f"> {day} | {number('10 Yr', day)}" for day in days]
+
+
+def test_several_yields_for_the_models(official):
+    official.publish(YESTERDAY)
+    rules = f"[DGS30]({FRED.replace('10', '30')}) less [DGS10]({FRED})"
+    asked = question("numeric", "What will be the spread on January 4, 2027?", rules)
+    found = study(asked, Web(), TODAY)
+    assert "\n> Date | 10 Yr | 30 Yr\n" in found.text
+    assert found.notes[-1] == f"series: none, {treasury.NOT_APPROVED}"
+    assert found.motor is None
+
+
+def test_the_official_yields_go_before_the_pages(official):
+    """They are short, and they leave the rest of the room to the pages."""
+    official.publish(YESTERDAY)
+    long = [f"The Treasury yield. {LONG}"] * 99
+    official.web.pages[PAGE] = gives(html(*long))
+    asked = question(title=YIELD, rules=PAGE)
+    text = study(asked, Web(), TODAY).text
+    first, second = text.split("Page: ")[1:]
+    assert first.startswith(treasury.FILE.format(year=2026)) and PAGE in second
+    assert len(first) < 1_000 and 0.9 * MOST_TEXT < len(text.encode()) <= MOST_TEXT
+
+
+def test_a_question_about_something_else_does_not_ask_the_treasury(internet):
+    found = study(question(rules="Nothing to read"), Web(), TODAY)
+    assert internet.asked == []
+    assert found.notes == ("sources: 0 of 0 read",)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (None, web.REFUSED.format(status=404)),
+        ("Date,Yield\n12/24/2026,5\n12/23/2026,5", f"{BROKEN}, ValueError"),
+        ("", treasury.OLD),
+    ],
+)
+def test_the_log_says_why_there_are_no_official_yields(official, text, reason):
+    """The rest goes on."""
+    if text is not None:
+        for year in (2025, 2026):
+            official.give(year, text)
+    official.web.pages[PAGE] = gives(html("The Treasury yield", LONG))
+    found = study(question("numeric", YIELD, f"{PAGE} {FRED}"), Web(), TODAY)
+    assert found.notes == (
+        f"sources: 1 of 2 read ({web.CLOSED})",
+        f"official yields: {reason}",
+        f"series: none, {treasury.NOT_APPROVED}",
+    )
+    assert "> The Treasury yield" in found.text
+    assert found.pages == ((PAGE, READ), (FRED, web.CLOSED))
+
+
 # ------------------------------------------------------------------------ the series
 
-CLOSE = "What will ACME close at on January 4, 2027?"
 
-
-def test_a_series_for_the_motor(internet):
-    internet.pages[PAGE] = gives(
-        f"<title>ACME</title><table>{lines_of_table(80)}</table>"
-    )
-    asked = question("numeric", CLOSE)
+def test_a_series_for_the_motor(official):
+    official.publish(YESTERDAY)
+    asked = question("numeric", YIELD, FRED, limits=(0.0, 10.0))
     found = study(asked, Web(), TODAY)
-    given = series.find(
-        asked,
-        [series.Source(PAGE, "ACME", research.read(Web().read(PAGE)).tables())],
-        TODAY,
-    )
+    yields = treasury.look(("10 Yr",), Web(), TODAY)
+    given = treasury.find_series(asked, [FRED], yields, TODAY)
     assert found.motor == motor.evaluate(given.series, given.target, asked)
     assert isinstance(found.motor, Predictive)
-    assert (found.series, found.kind) == ("example.com/acme close | units", Kind.PRICE)
-    assert found.notes == ("sources: 1 of 1 read", "series: found")
+    assert found.motor.last == float(number("10 Yr", YESTERDAY))
+    assert found.series == "daily treasury par yield curve rates 10 yr | percent"
+    assert found.kind == Kind.RATE
+    assert found.notes[1:] == ("official yields: read", "series: found")
 
 
-def test_the_motor_can_refuse_a_series(internet):
-    page = lines_of_table(80).replace("2026-12-15", "2026-12-14")
-    internet.pages[PAGE] = gives(f"<title>ACME</title><table>{page}</table>")
-    found = study(question("numeric", CLOSE), Web(), TODAY)
-    assert found.motor == Rejection(2, motor.SAME_DATE)
-    assert found.series == "example.com/acme close | units"
-    assert found.notes[1] == "series: left out by rule 2, two values share a date"
-
-
-def test_a_curve_with_nothing_inside_the_range(internet):
-    """A price is never negative, so its curve has nothing in a range that is."""
-    internet.pages[PAGE] = gives(
-        f"<title>ACME</title><table>{lines_of_table(80, 5)}</table>"
+def test_the_motor_only_uses_approved_sources(internet):
+    """Any other page is only text for the models, although its table looks right."""
+    rows = lines_of_table(80)
+    internet.pages[PAGE] = gives(f"<title>ACME</title><table>{rows}</table>")
+    title = "What will ACME close at on January 4, 2027?"
+    found = study(question("numeric", title), Web(), TODAY)
+    assert "> Date | Close" in found.text
+    assert (found.motor, found.series, found.kind) == (None, None, None)
+    assert found.notes == (
+        "sources: 1 of 1 read",
+        f"series: none, {treasury.NOT_APPROVED}",
     )
-    limits = {"limits": (-20.0, -1.0), "open_low": False, "open_high": False}
-    found = study(question("numeric", CLOSE, **limits), Web(), TODAY)
+
+
+def test_all_the_addresses_of_the_rules_count(official):
+    """The bot opens five pages at most, but the next one can be of another site."""
+    official.publish(YESTERDAY)
+    rules = " ".join(f"{FRED}?n={n}" for n in range(5))
+    for more, expected in (("", True), (" https://example.com/", False)):
+        found = study(question("numeric", YIELD, rules + more), Web(), TODAY)
+        assert (found.series is not None) is expected
+        assert len(found.pages) == 2 + research.MOST_PAGES
+
+
+def test_the_motor_can_refuse_a_series(official):
+    official.publish(YESTERDAY)
+    asked = question("numeric", YIELD, FRED, limits=(400.0, 600.0))
+    found = study(asked, Web(), TODAY)
+    assert found.motor == Rejection(3, motor.FAR)
+    assert found.series == "daily treasury par yield curve rates 10 yr | percent"
+    assert found.notes[-1] == f"series: left out by rule 3, {motor.FAR}"
+
+
+def test_a_curve_with_nothing_inside_the_range(official):
+    """The yields of these days are all around 5.1, and hardly move."""
+    official.publish(YESTERDAY)
+    limits = {"limits": (900.0, 2000.0), "open_low": False, "open_high": False}
+    found = study(question("numeric", YIELD, FRED, **limits), Web(), TODAY)
     assert found.motor == Rejection(7, motor.NOTHING_INSIDE, resampled=True)
 
 
-def test_the_log_says_why_there_is_no_series(internet):
-    internet.pages[PAGE] = gives(html("ACME", LONG))
-    found = study(question("numeric", CLOSE), Web(), TODAY)
+def test_the_log_says_why_there_is_no_series(official):
+    official.publish(YESTERDAY)
+    title = YIELD.replace("January 4", "January 3")  # a Sunday
+    found = study(question("numeric", title, FRED), Web(), TODAY)
     assert (found.motor, found.series, found.kind) == (None, None, None)
-    assert found.notes[1] == f"series: none, {series.NO_TABLE}"
+    assert found.notes[-1] == f"series: none, {series.NO_DATE}"
 
 
-def test_only_a_question_about_a_number_has_a_series(internet):
-    internet.pages[PAGE] = gives(
-        f"<title>ACME</title><table>{lines_of_table(80)}</table>"
-    )
-    assert len(study(question(), Web(), TODAY).notes) == 1
+def test_only_a_question_about_a_number_has_a_series(official):
+    official.publish(YESTERDAY)
+    notes = study(question(title=YIELD, rules=FRED), Web(), TODAY).notes
+    assert not any("series" in note for note in notes)
 
 
 # ---------------------------------------------------------------------- once per run

@@ -1,8 +1,8 @@
 """Opens the real sources of 82 closed questions. It has no keys and asks no AI model.
 
 It says how many pages the bot can read from this computer, because some sites do not
-answer to the ones of GitHub, and in how many questions it finds a series of past values.
-The questions closed in 2024 and 2025, and they come with the forecasting-tools library.
+answer to the ones of GitHub. The questions closed in 2024 and 2025, and they come with
+the forecasting-tools library.
 """
 
 import os
@@ -16,16 +16,12 @@ hide_library_messages()
 
 import forecasting_tools
 from forecasting_tools.data_models.data_organizer import DataOrganizer
-from forecasting_tools.data_models.questions import MetaculusQuestion, NumericQuestion
+from forecasting_tools.data_models.questions import MetaculusQuestion
 
 from red_bot.research import study
 from red_bot.web import Web
 
 FILE = "agents_and_tools/question_generators/q3_q4_quarterly_questions.json"
-WARNING = (
-    "This does not replace the goal of phase 2: no wrong series in the closed questions "
-    "that a person can check. Nobody has checked these series."
-)
 
 
 def closed_questions() -> list[MetaculusQuestion]:
@@ -35,28 +31,21 @@ def closed_questions() -> list[MetaculusQuestion]:
 
 def main() -> int:
     web = Web()
-    pages, texts, series = Counter(), 0, Counter()
+    pages, texts = Counter(), 0
     questions = closed_questions()
     for question in questions:
-        # The series ends when the question opened, as if the bot had answered it then.
+        # As if the bot had answered it when it opened.
         found = study(question, web, question.open_time.date())
         texts += bool(found.text)
         print(f"\n{question.id_of_post}  {question.question_text[:100]}")
         for address, result in found.pages:
             pages[result] += 1
             print(f"    {address[:100]}\n        {result}")
-        if isinstance(question, NumericQuestion):
-            series[found.notes[-1]] += 1
-        for note in found.notes[1:]:
-            print(f"    {note}")
     lines = [
         "## Sources of closed questions",
         f"Pages: {sum(pages.values())}, cited by {len(questions)} questions",
         *(f"- {count}: {result}" for result, count in pages.most_common()),
         f"Questions with a text for the models: {texts} of {len(questions)}",
-        f"Questions about a number: {sum(series.values())}",
-        *(f"- {count}: {result}" for result, count in series.most_common()),
-        WARNING,
     ]
     summary = "\n\n".join(lines).replace("\n\n- ", "\n- ")
     print(f"\n{summary}")

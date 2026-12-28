@@ -15,8 +15,8 @@ from red_bot import (
     prompts,
     research,
     rules,
-    series,
     steps,
+    treasury,
     web,
     websearch,
 )
@@ -53,7 +53,10 @@ README = (ROOT / "README.md").read_text("utf-8")
         f"the last {asknews.RECENT} hours with the title of the question",
         f"the last {asknews.ARCHIVE // 24} days with words that",
         f"at most {news.MOST_NEWS:,} bytes of them",
-        f"a correlation over {series.REPEATS}",
+        f"for {len(treasury.CODES)} maturities from 1 month to 30 years",
+        "a series of FRED from {} to {}".format(
+            *(list(treasury.CODES.values())[n] for n in (0, -1))
+        ),
         f"each model can search the web at most {steps.MOST_STEPS} times",
         f"a short answer of at most {steps.STEP_TOKENS:,} tokens",
         f"a lower limit of tokens, but never under {steps.LEAST_TOKENS:,}",

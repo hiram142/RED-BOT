@@ -49,8 +49,12 @@ def table(names: str, *columns, title: str = "") -> Table:
     return Table((tuple(names.split("|")), *lines), title, 1)
 
 
+def source(about: str, *tables: Table, name: str = "ACME Inc.") -> Source:
+    return Source(name, about, "points", Kind.INDEX, tables)
+
+
 def search(asked, *tables: Table, title: str = "ACME prices", today: date = TODAY):
-    return find(asked, [Source("http://a.com/acme", title, tables)], today)
+    return find(asked, [source(title, *tables)], today)
 
 
 def good(names: str = "Date|Close", count: int = 20, **options) -> Table:
@@ -65,10 +69,16 @@ def test_a_daily_series():
     assert found.target == date(2027, 1, 4)
     assert found.series.dates == tuple(reversed(days(20)))
     assert found.series.values == tuple(reversed(noise(20)))
-    assert found.series.unit == "$"
-    assert found.series.source == "http://a.com/acme Close"
-    assert found.series.kind == Kind.PRICE
-    assert not found.series.seasonal
+    assert found.series.source == "ACME Inc. Close"
+
+
+@pytest.mark.parametrize("seasonal", [True, False])
+def test_the_source_says_what_it_measures(seasonal):
+    """Nobody has to guess it, because the team approves each source."""
+    given = Source("ACME", "ACME prices", "$", Kind.PRICE, (good(),), seasonal)
+    found = find(question(CLOSE, unit="US dollars"), [given], TODAY).series
+    assert (found.unit, found.kind, found.seasonal) == ("$", Kind.PRICE, seasonal)
+    assert find(question(CLOSE, unit="%"), [given], TODAY) == series.OTHER_UNIT
 
 
 @pytest.mark.parametrize(
@@ -165,6 +175,14 @@ def test_a_weekly_series_only_has_one_day_of_the_week():
         assert expected or found == series.NO_DATE
 
 
+def test_a_weekly_series_after_a_holiday():
+    """One of its values came a day late, but the next ones did not."""
+    mondays = days(20, date(2026, 12, 21), 7)
+    mondays[5] += timedelta(1)
+    asked = question("What will the price of ACME be on January 5, 2027?")
+    assert search(asked, table("Date|Price", mondays, noise(20))) == series.NO_DATE
+
+
 def test_one_month_of_every_three():
     dates = [day.strftime("%b %Y") for day in months(60, month=9)[::3]]
     for month, expected in (("December 2026", True), ("November 2026", False)):
@@ -223,7 +241,8 @@ def test_a_discrete_question():
         "increase,decrease,difference,differ,gain,gains,loss,losses,rise,rises,fall,"
         "falls,drop,drops,grow,growth,exceed,exceeds,outperform,return,returns,add,adds,"
         "added,more,less,fewer,than,between,minus,versus,vs,spread,gap,margin,lead,ratio,"
-        "sum,combined,cumulative,before,until,through,since,compared,week of,days,times,"
+        "sum,combined,cumulative,before,after,prior,later,until,through,since,compared,"
+        "week of,days,times,"
         "Highest"
     ).split(","),
 )
@@ -291,7 +310,7 @@ def test_the_title_names_the_column():
         "Where will ACME have closed on January 4, 2027?",
     ):
         found = search(question(title), prices(*names))
-        assert found.series.source == "http://a.com/acme Close*"
+        assert found.series.source == "ACME Inc. Close*"
         assert found.series.values == tuple(reversed(noise(20, 43.0)))
 
 
@@ -308,7 +327,7 @@ def test_two_columns_that_could_be_the_right_one():
     # The names of the other columns have nothing to do with the question.
     for names in (("Open", "High", "Close"), ("Close",), ("Close", "Price ($)")):
         found = search(asked, prices(*names))
-        assert found.series.source == f"http://a.com/acme {names[-1]}"
+        assert found.series.source == f"ACME Inc. {names[-1]}"
 
 
 def test_a_column_that_the_rules_of_the_question_name():
@@ -326,13 +345,13 @@ def test_two_tables_with_the_same_name():
     assert search(question(CLOSE), first, second) == series.SEVERAL
 
 
-def test_the_same_series_in_two_pages():
-    """It is not a doubt, and the page with more values is better."""
-    short = Source("http://a.com/", "ACME", (good(count=20),))
-    long = Source("http://b.com/", "ACME", (good(count=40),))
+def test_the_same_series_in_two_sources():
+    """It is not a doubt, and the source with more values is better."""
+    short = source("ACME", good(count=20), name="Short")
+    long = source("ACME", good(count=40), name="Long")
     for sources in ([short, long], [long, short]):
         found = find(question(CLOSE), sources, TODAY)
-        assert found.series.source == "http://b.com/ Close"
+        assert found.series.source == "Long Close"
         assert len(found.series.values) == 40
 
 
@@ -356,7 +375,7 @@ def test_columns_with_a_length_of_time(title, expected):
     rates = prices("1 Mo", "1.5 Month", "3 Mo", "2 Yr", "3 Yr", "10 Yr", "30 Yr")
     found = search(asked, rates, title="Daily Treasury Yield Curve Rates")
     if isinstance(found, Found):
-        found = found.series.source.removeprefix("http://a.com/acme ")
+        found = found.series.source.removeprefix("ACME Inc. ")
     assert found == expected
 
 
@@ -373,29 +392,22 @@ def test_columns_with_a_length_of_time(title, expected):
         ("", False),
     ],
 )
-def test_the_page_says_that_it_is_about_the_question(words, expected):
-    """The words of the question are in the name of the column, the title of the table,
-    the title of the page or its address."""
-    for source in (
-        Source("http://a.com/", words, (good(),)),
-        Source("http://a.com/", "", (good(title=words),)),
-        Source(f"http://a.com/{words.replace(' ', '-')}.csv", "", (good(),)),
-    ):
-        found = find(question(CLOSE), [source], TODAY)
+def test_the_source_says_that_it_is_about_the_question(words, expected):
+    """The words of the question are in the name of the column, the title of the table
+    or what the code says about the source."""
+    for given in (source(words, good()), source("", good(title=words))):
+        found = find(question(CLOSE), [given], TODAY)
         assert isinstance(found, Found) is expected
         assert expected or found == series.UNRELATED
 
 
 def test_every_word_that_tells_a_series_from_others():
     asked = question("What will the ACME anvil price index be on January 4, 2027?")
-    tables = (good("Date|Value"),)
-    for page in ("ACME price index", "Anvil price index", "ACME anvils"):
-        found = find(asked, [Source("http://a.com/", page, tables)], TODAY)
-        assert found == series.UNRELATED
-    # A page can leave out some general words, but not half of them all.
-    for page in ("ACME anvil index", "The price of anvils at ACME"):
-        found = find(asked, [Source("http://a.com/", page, tables)], TODAY)
-        assert isinstance(found, Found)
+    for about in ("ACME price index", "Anvil price index", "ACME anvils"):
+        assert search(asked, good("Date|Value"), title=about) == series.UNRELATED
+    # A source can leave out some general words, but not half of them all.
+    for about in ("ACME anvil index", "The price of anvils at ACME"):
+        assert isinstance(search(asked, good("Date|Value"), title=about), Found)
 
 
 @pytest.mark.parametrize("name", ["Open", "High", "Volume", "Visits", "Close 2", "Adj"])
@@ -619,107 +631,6 @@ def test_values_that_are_not_final_do_not_count():
     assert found.series.dates[-1] == date(2026, 12, 1)
 
 
-# --------------------------------------------------------------- what the motor needs
-
-
-@pytest.mark.parametrize(
-    ("title", "unit", "kind"),
-    [
-        ("What will ACME close at", "$", Kind.PRICE),
-        ("What will be the ACME/MXN exchange rate", "MXN", Kind.PRICE),
-        ("What will the ACME yield close at", "%", Kind.PERCENTAGE),
-        ("What will the ACME yield close at", "points", Kind.RATE),
-        ("What will the unemployment rate at ACME be", None, Kind.RATE),
-        ("What percentage will ACME have", None, Kind.PERCENTAGE),
-        ("What will be the approval of ACME", None, Kind.PERCENTAGE),
-        ("What will the ACME index be", None, Kind.INDEX),
-        ("How many users will ACME have", "users", Kind.COUNT),
-        ("What will be the level of ACME", "m", Kind.OTHER),
-    ],
-)
-def test_what_a_series_measures(title, unit, kind):
-    asked = question(f"{title} on January 4, 2027?", unit=unit)
-    assert search(asked, good("Date|Value"), title=title).series.kind == kind
-
-
-def test_the_signs_of_the_cells_say_what_it_measures():
-    asked = question("What will ACME have on January 4, 2027?", unit=None)
-    cells = table("Date|Value", days(20), [f"{value} %" for value in noise(20)])
-    found = search(asked, cells, title="ACME").series
-    assert (found.kind, found.unit) == (Kind.PERCENTAGE, "%")
-
-
-@pytest.mark.parametrize(
-    ("unit", "name", "title", "expected"),
-    [
-        ("$", "Close (USD)", CLOSE, "$"),
-        (None, "Close (MXN)", CLOSE, "MXN"),
-        (None, "Close $", CLOSE, "$"),
-        (None, "Close", CLOSE, ""),
-        (None, "Close", "What will the ACME index be on January 4, 2027?", "points"),
-    ],
-)
-def test_the_unit(unit, name, title, expected):
-    found = search(question(title, unit=unit), good(f"Date|{name}"), title="ACME index")
-    assert found.series.unit == expected
-
-
-@pytest.mark.parametrize(
-    "title",
-    [
-        "How many passengers will ACME have on January 4, 2027?",
-        "How many visitor arrivals will ACME have on January 4, 2027?",
-        "How much will it rain at ACME on January 4, 2027?",
-        "What will be the ACME temperature on January 4, 2027?",
-    ],
-)
-def test_seasons_by_their_words(title):
-    assert search(question(title), good("Date|Value"), title=title).series.seasonal
-
-
-def test_a_season_that_only_the_page_says():
-    asked = question("What will ACME have on January 4, 2027?")
-    assert not search(asked, good(), title="ACME, by day").series.seasonal
-    assert search(asked, good(), title="ACME, travelers by day").series.seasonal
-    named = good(title="Travelers by day")
-    assert search(asked, named, title="ACME").series.seasonal
-
-
-def waves(count: int, length: int) -> list[float]:
-    return [value / 10 + 5 * (n % length == 0) for n, value in enumerate(noise(count))]
-
-
-@pytest.mark.parametrize(
-    ("dates", "length", "when"),
-    [
-        (days(60), 7, "on January 4, 2027"),
-        (days(260, date(2026, 12, 21), 7), 52, "on January 4, 2027"),
-        (months(60), 12, "in January 2027"),
-    ],
-    ids=["week", "weeks of a year", "months of a year"],
-)
-def test_seasons_by_their_numbers(dates, length, when):
-    asked = question(f"What will be the ACME value {when}?")
-    seasonal = table("Date|Value", dates, waves(len(dates), length))
-    assert search(asked, seasonal).series.seasonal
-    plain = table("Date|Value", dates, noise(len(dates)))
-    assert not search(asked, plain).series.seasonal
-    # With so few values, nobody can tell.
-    few = table("Date|Value", dates[: 3 * length], waves(3 * length, length))
-    assert not search(asked, few).series.seasonal
-
-
-def test_a_week_without_weekends_is_not_a_season():
-    dates = [day for day in days(200) if day.weekday() < 5]
-    found = search(question(CLOSE), table("Date|Close", dates, waves(len(dates), 7)))
-    assert not found.series.seasonal
-
-
-def test_a_series_that_never_changes_has_no_season():
-    flat = table("Date|Close", days(60), [5] * 60)
-    assert not search(question(CLOSE), flat).series.seasonal
-
-
 # ---------------------------------------------------------------- the dates of a title
 
 
@@ -737,6 +648,10 @@ def test_a_series_that_never_changes_has_no_season():
         ("third quarter 2026", {Period.QUARTER: ["2026-07-01"]}),
         ("in 2026", {Period.YEAR: ["2026-01-01"]}),
         ("May 2026, as of 3 June 2026", {Period.DAY: ["2026-06-03"], Period.MONTH: ["2026-05-01"]}),
+        ("May 2026, released on June 3, 2026", {Period.MONTH: ["2026-05-01"]}),
+        ("published on 2026-06-03", {}),
+        ("reported by the U.S. Fed on Wednesday, June 3, 2026", {}),
+        ("reported by the U.S. Fed be on Wednesday, June 3, 2026", {Period.DAY: ["2026-06-03"]}),
         ("how many may come in 2026", {Period.YEAR: ["2026-01-01"]}),
         ("in May or June 2026", {}),
         ("(Dec 21 - Jan 1)", {}),
@@ -751,6 +666,60 @@ def test_the_dates_of_a_title(title, expected):
         period: [str(day) for day in dates] for period, dates in moments(title).items()
     }
     assert found == expected
+
+
+PERIODS = (
+    "What will be the ending value of the ACME price for these biweekly periods of"
+)
+
+
+@pytest.mark.parametrize(
+    ("when", "expected"),
+    [
+        ("Q1 2027? (Jan 4 - Jan 15)", "2027-01-15"),
+        ("Q1 2027? (Dec 28 - Jan 8)", "2027-01-08"),
+        ("Q1 2027? (March 22 – April 2)", "2027-04-02"),
+        ("Q4 2026? (Dec 21 - Jan 1)", "2027-01-01"),
+        ("Q4 2026? (Dec 21-Jan 1)", "2027-01-01"),
+        ("Q4 2026? (Dec 14 - Dec 28)", "2026-12-28"),
+    ],
+)
+def test_the_ending_value_of_a_period(when, expected):
+    """The quarter says the year, and the period can end after it."""
+    single = question(f"{PERIODS} {when}")
+    text, option = single.question_text.split(" (")
+    of_a_group = question(text, option=option.rstrip(")"))
+    both = question(f"{PERIODS} {when}", option=option.rstrip(")"))
+    for asked in (single, of_a_group, both):
+        assert str(search(asked, good()).target) == expected
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        PERIODS.replace("ending ", "") + " Q1 2027? (Jan 4 - Jan 15)",
+        PERIODS.replace("ending", "average") + " Q1 2027? (Jan 4 - Jan 15)",
+        f"{PERIODS} 2027? (Jan 4 - Jan 15)",
+        f"{PERIODS} Q1? (Jan 4 - Jan 15)",
+        f"{PERIODS} Q1 2027?",
+        f"{PERIODS} Q1 2027? (Jan 4)",
+        f"{PERIODS} Q1 2027? (Jan 4 - 15)",
+        f"{PERIODS} Q1 2027? (Jan 4 - Jan 35)",
+        f"{PERIODS} Q1 2027? (Jan 4 - Jan 15) (Jan 18 - Jan 29)",
+    ],
+)
+def test_periods_without_one_clear_end(title):
+    assert search(question(title), good()) == series.NO_DATE
+
+
+def test_a_market_has_no_value_on_a_weekend():
+    dates = [day for day in days(40) if day.weekday() < 5]
+    prices = table("Date|Close", dates, noise(len(dates)))
+    for day, expected in ((1, True), (2, False), (3, False), (4, True)):
+        asked = question(f"What will ACME close at on January {day}, 2027?")
+        found = search(asked, prices)
+        assert isinstance(found, Found) is expected
+        assert expected or found == series.NO_DATE
 
 
 def test_reasons_are_fixed_phrases():

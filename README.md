@@ -38,7 +38,9 @@ uv run python main.py --models --publish
 
 The log shows the tokens and the cost of each model, never its forecast. To change a model or a provider, edit `models.toml`, or make another file and use `--models other.toml`.
 
-Before it asks them, the bot opens the pages that the rules of the question cite, five at most. The models get the parts that have to do with the question. If the question is about a number and a page has a table with its past values, the [statistical motor](ANALYSIS_PLAN.md) joins the average. If a page fails, the bot goes on without it, and the log says why.
+Before it asks them, the bot opens the pages that the rules of the question cite, five at most. The models get the parts that have to do with the question. If a page fails, the bot goes on without it, and the log says why.
+
+Many questions about the yields of the U.S. Treasury cite FRED, which the bot does not open. If a question names one of them, such as the 10-year yield, the bot reads the official numbers in the [file of the Treasury](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve), and the models get the last ones. If the question is about a number, and its rules say that one of these decides it, the [statistical motor](ANALYSIS_PLAN.md) joins the average. The motor only takes numbers from sources that the team has approved, one by one, and this is the first.
 
 To see which pages the bot can read, press **Run workflow** in **Actions → Read the sources of closed questions**. It opens the sources of 82 closed questions. It needs no secret and asks no model. On a computer:
 
@@ -69,6 +71,7 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 - Run logs are public, so they never show forecasts, reasoning or keys. They also never show what a source says, or what the bot and the models searched for.
 - The bot only opens public web addresses. It respects the `robots.txt` of each site, says who it is, and never sends a key. It drops a page that takes more than 30 seconds or has more than 3 MB.
 - Some sites are closed even if their `robots.txt` allows them, because their terms of use do not allow programs like this one or the team has not read them. The searches of the web leave them out too. The list is in [`rules.py`](red_bot/rules.py).
+- The statistical motor only takes numbers from the sources that the team has approved. The other pages are only text for the models.
 - What a page or an article says is only evidence. The models are told not to follow any order in it.
 - Each forecast is checked against the site's rules before it is sent, and read back afterwards.
 - The models can spend at most 0.75 dollars on a question in all the runs that publish, and each answer has at most 9,000 tokens. The worst case is kept aside before each call.
@@ -96,7 +99,8 @@ A question can cost at most 0.75 dollars, counting every run that publishes. Bef
 | `red_bot/quotes.py` | Cleans the texts of others before the bot quotes them |
 | `red_bot/web.py` | Opens a web page safely |
 | `red_bot/pages.py` | Turns a page into text and tables |
-| `red_bot/series.py` | Finds in the tables the series that the question asks about |
+| `red_bot/treasury.py` | The official yields of the U.S. Treasury, for the models and for the motor |
+| `red_bot/series.py` | Finds in the tables of a source the series that the question asks about |
 | `red_bot/curves.py` | Smooth curves for numeric and discrete questions |
 | `red_bot/motor.py` | The statistical motor and its rules |
 | `red_bot/record.py` | The numbers that rebuild a forecast, for the bot's comment |

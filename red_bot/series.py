@@ -1,4 +1,4 @@
-"""Finds the public series that a question asks about, in the tables of its sources.
+"""Finds the series that a question asks about, in the tables of an approved source.
 
 It never guesses. A question can ask for something that is not one value of a series, a
 date can be read in two ways, two columns can look right, and a table can be about a
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from enum import Enum
 from itertools import pairwise
-from statistics import StatisticsError, correlation, median
+from statistics import median
 
 from forecasting_tools.data_models.questions import NumericQuestion
 
@@ -30,19 +30,20 @@ OTHER_UNIT = "the table has another unit"
 REASONS = (OTHER, NO_TABLE, NO_DATE, SEVERAL, UNRELATED, OTHER_UNIT)
 
 # Words of a title that ask for something else than one value of a series: the highest
-# or the lowest one, a change, a difference, or what piles up until a date.
+# or the lowest one, a change, a difference, what piles up until a date, or the value of
+# another day, such as the one after it.
 NOT_ONE_VALUE = re.compile(
     r"\b(highest|lowest|maximum|minimum|max|min|peak|record|range|chang\w+|increas\w+|"
     r"decreas\w+|differ\w*|gains?|loss|losses|rise|rises|fall|falls|drops?|grow\w*|"
     r"exceed\w*|outperform\w*|returns?|adds?|added|more|less|fewer|than|between|minus|"
     r"versus|vs|(?<!adjusted )spread|gap|margin|lead|ratio|sum|combined|cumulative|"
-    r"before|until|through|since|compared|week of|days|times)\b",
+    r"before|after|prior|later|until|through|since|compared|week of|days|times)\b",
     re.IGNORECASE,
 )
 
 # A column can have these words in its name although nothing else says them.
 GENERAL = frozenset("amount close last level observation price".split())
-# And a page can leave these words of the question out.
+# And a source can leave these words of the question out.
 OPTIONAL = frozenset(
     "close company ending final following index indice last level market official period "
     "price published released retail share spot stock ticker trading".split()
@@ -95,29 +96,6 @@ SIZES = {
     "trillion": r"\btrillions?\b|\btn\b",
 }
 
-# What a value measures, by the words of the question. The first one that fits counts.
-KINDS = (
-    (Kind.PRICE, r"\bexchange rates?\b"),
-    (Kind.PERCENTAGE, r"%|\bpercent|\bshare of\b|\bapproval\b|\bfavorability\b"),
-    (Kind.RATE, r"\brates?\b|\byields?\b|\binflation\b"),
-    (Kind.PRICE, r"\bprices?\b|\bclos(e|es|ed|ing)\b|\bsettle"),
-    (Kind.INDEX, r"\bindex\b"),
-    (Kind.COUNT, r"\bhow many\b|\bnumber of\b|\bcount\b"),
-)
-
-# Rule 4 of the motor: what follows the seasons, the holidays or the days of the week.
-SEASONAL = re.compile(
-    r"\b(rain\w*|precipitation|snow\w*|sea ice|ice extent|temperatures?|weather|"
-    r"travel\w*|passengers?|flights?|airports?|airlines?|visitors?|touris\w+|arrivals|"
-    r"holidays?|hurricanes?|cyclones?|storms?|wildfires?|flu|influenza|dengue|west nile|"
-    r"pollen|harvest\w*|crops?|heating|gas storage)\b",
-    re.IGNORECASE,
-)
-# Days from one value to the next, and how many values make a week or a year.
-SEASONS = {(1, 1): 7, (5, 9): 52, (28, 31): 12, (89, 93): 4}
-REPEATS = 0.5  # correlation of the changes with those of one season before
-FEWEST_SEASONS, MOST_SEASONS = 4, 6  # to measure it
-
 
 class Period(Enum):
     """What a date names."""
@@ -130,11 +108,14 @@ class Period(Enum):
 
 @dataclass(frozen=True)
 class Source:
-    """The tables of one page."""
+    """A source that the team has approved. The code says what it measures."""
 
-    url: str
-    title: str
-    tables: Sequence[Table]
+    name: str  # the records of the season use it to name the series
+    about: str  # the words that a question can use for it
+    unit: str
+    kind: Kind
+    tables: tuple[Table, ...]
+    seasonal: bool = False  # rule 4: it follows the weather, the holidays or the week
 
 
 @dataclass(frozen=True)
@@ -145,8 +126,8 @@ class Found:
 
 @dataclass(frozen=True)
 class _Column:
-    url: str
-    about: str  # the titles of its page and its table
+    source: Source
+    about: str  # with the title of its table
     name: str
     signs: str  # the ones in its cells, such as $ and %
     period: Period
@@ -165,6 +146,7 @@ def find(
     It leaves out the values from `today` on, because they are not final yet.
     """
     title = f"{question.question_text} ({question.group_question_option or ''})"
+    title = _on_the_last_day(title)
     unit = question.unit_of_measure or ""
     if NOT_ONE_VALUE.search(title):
         return OTHER
@@ -189,20 +171,29 @@ def find(
         return OTHER_UNIT
 
     # "What will X close at?" has all the words of "Close", but not those of "Price".
-    asked = _plain(_without_dates(title))
-    names = {column: len(_plain(column.name) & asked) for column in fitting}
+    asked = plain(_without_dates(title))
+    names = {column: len(plain(column.name) & asked) for column in fitting}
     best = [column for column in fitting if names[column] == max(names.values())]
-    # The same series can be in two pages, and one of them can start earlier.
+    # The same series can be in two sources, and one of them can start earlier.
     if len({(c.dates[-VALUES:], c.values[-VALUES:]) for c in best}) > 1:
         return SEVERAL
     column = max(best, key=lambda column: len(column.dates))
     # "Rate" is not the right one if the rules also talk of "Adjusted rate".
     if any(_measures(other.name) - _measures(column.name) for other in fitting):
         return SEVERAL
-    return Found(_series(question, title, column), targets[column])
+    source = column.source
+    series = Series(
+        dates=column.dates,
+        values=column.values,
+        unit=source.unit,
+        source=f"{source.name} {column.name}".strip(),
+        kind=source.kind,
+        seasonal=source.seasonal,
+    )
+    return Found(series, targets[column])
 
 
-def _plain(text: str) -> set[str]:
+def plain(text: str) -> set[str]:
     """The words of a text. "10-year", "10 Yr" and "10Y" are the same one. So are "Brent
     crude oil" and "Brent", or "UST" and "Treasury"."""
     text = re.sub(r"\b(brent|wti) crude( oil)?\b", r"\1", text, flags=re.IGNORECASE)
@@ -216,27 +207,27 @@ def _plain(text: str) -> set[str]:
 
 
 def _is_about(column: _Column, question: NumericQuestion, title: str) -> bool:
-    """Whether a column measures what the question asks, by what its page says."""
+    """Whether a column measures what the question asks, by what its source says."""
     said = f"{column.name} {column.about}"
     rules = f"{title} {question.resolution_criteria} {question.fine_print}"
     if _measures(said) - _measures(rules):
         return False
-    wanted = _plain(_without(SIZES, _without_dates(title)))
+    wanted = plain(_without(SIZES, _without_dates(title)))
     # A name such as "Open" or "Volume" has nothing to do with the rest.
-    name = _plain(_without(SIZES, _without(UNITS, column.name)))
-    known = _plain(f"{column.about} {question.unit_of_measure or ''}")
+    name = plain(_without(SIZES, _without(UNITS, column.name)))
+    known = plain(f"{column.about} {question.unit_of_measure or ''}")
     if name - wanted - known - GENERAL - _measures(rules):
         return False
-    # The page has every word of the title that tells a series from others, and more than
-    # half of them all. A file has no title, so the words of its address also count.
-    absent = wanted - _plain(f"{said} {column.url}")
+    # The source has every word of the title that tells a series from others, and more
+    # than half of them all.
+    absent = wanted - plain(said)
     return absent <= OPTIONAL and 2 * len(absent) < len(wanted)
 
 
 def _measures(text: str) -> set[str]:
     """The words that tell a series from a similar one, such as "core" or "12-month"."""
     found = {word.lower().replace("-", " ") for word in ANOTHER.findall(text)}
-    return found | {word for word in _plain(text) if re.fullmatch(LENGTH, word)}
+    return found | {word for word in plain(text) if re.fullmatch(LENGTH, word)}
 
 
 def _without(signs: dict[str, str], text: str) -> str:
@@ -246,7 +237,7 @@ def _without(signs: dict[str, str], text: str) -> str:
 
 
 def _has_the_unit(column: _Column, asked: str) -> bool:
-    said = f"{column.name} {column.about} {column.signs}"
+    said = f"{column.name} {column.about} {column.signs} {column.source.unit}"
     units = _named(UNITS, asked)
     same = not units or _named(UNITS, said) <= units
     return same and _named(SIZES, said) == _named(SIZES, asked)
@@ -255,41 +246,6 @@ def _has_the_unit(column: _Column, asked: str) -> bool:
 def _named(signs: dict[str, str], text: str) -> set[str]:
     found = (name for name, sign in signs.items() if re.search(sign, text, re.I))
     return set(found)
-
-
-def _series(question: NumericQuestion, title: str, column: _Column) -> Series:
-    text = f"{title} {question.unit_of_measure or ''} {column.name} {column.signs}"
-    fits = (kind for kind, sign in KINDS if re.search(sign, text, re.IGNORECASE))
-    return Series(
-        dates=column.dates,
-        values=column.values,
-        unit=question.unit_of_measure or _unit(column, title),
-        source=f"{column.url} {column.name}".strip(),
-        kind=next(fits, Kind.OTHER),
-        seasonal=bool(SEASONAL.search(f"{title} {column.about}")) or _repeats(column),
-    )
-
-
-def _unit(column: _Column, title: str) -> str:
-    """The unit of a column, such as "Price (USD)", if the question does not say it."""
-    if said := re.search(r"\(([^()]+)\)|[%$€£¥]", f"{column.name} {column.signs}"):
-        return said[1] or said[0]
-    return "points" if re.search(r"\bindex\b", title, re.IGNORECASE) else ""
-
-
-def _repeats(column: _Column) -> bool:
-    """Whether the changes look like those of one season before."""
-    gap = column.gap()
-    lag = next((n for (low, high), n in SEASONS.items() if low <= gap <= high), None)
-    if lag is None or (lag == 7 and all(day.weekday() < 5 for day in column.dates)):
-        return False  # a market that closes on weekends has no such weeks
-    changes = [b - a for a, b in pairwise(column.values)][-MOST_SEASONS * lag :]
-    if len(changes) < FEWEST_SEASONS * lag:
-        return False
-    try:
-        return correlation(changes[lag:], changes[:-lag]) > REPEATS
-    except StatisticsError:  # they are all the same
-        return False
 
 
 # ------------------------------------------------------------------------------ dates
@@ -330,6 +286,15 @@ IN_TITLES = [
     (Period.MONTH, rf"{NAME}-(?P<short>\d\d)"),  # "Sep-25" in the name of a subquestion
     *ANYWHERE,
 ]
+# "Published on February 5, 2027" does not say of which day the value is.
+PUBLISHED = [
+    re.compile(
+        r"\b(?:published|released|reported|announced)(?: by (?:(?! be )[\w .'-])+)? on "
+        + p,
+        re.IGNORECASE,
+    )
+    for _, p in ANYWHERE
+]
 IN_TABLES = [(period, re.compile(p, re.IGNORECASE)) for period, p in IN_TABLES]
 IN_TITLES = [
     (period, re.compile(rf"(?<![\w/-]){p}(?![\w/-])", re.IGNORECASE))
@@ -337,12 +302,23 @@ IN_TITLES = [
 ]
 MOSTLY = 0.8  # of the cells of a column of dates. The others can be a total or a note
 
+# "The ending value of X for these biweekly periods of Q4 2026? (Dec 7 - Dec 18)" asks for
+# the value of one day. The title of a question in a group can say its period twice.
+PERIOD = re.compile(
+    rf"(?P<asked>\bending value\b.*) for these (?:\w+ )?periods of {QUARTER} {YEAR}\?? "
+    rf"(?P<period>\({NAME.replace('?P<name>', '?:')} \d{{1,2}} ?[-–] ?{NAME} {DAY}\))"
+    r"(?: (?P=period))*",
+    re.IGNORECASE,
+)
+
 
 def moments(title: str) -> dict[Period, set[date]]:
     """The days, months, quarters and years in a title, by the first day of each one.
 
     It is empty if the title names a month without its year.
     """
+    for pattern in PUBLISHED:
+        title = pattern.sub(" ", title)
     found = defaultdict(set)
     for period, pattern in IN_TITLES:
         for match in pattern.finditer(title):
@@ -351,6 +327,20 @@ def moments(title: str) -> dict[Period, set[date]]:
         title = pattern.sub(" ", title)
     # Only with a capital letter, because "may" is also a verb.
     return {} if re.search(rf"\b(?=[A-Z])(?i:{NAME})\b", title) else found
+
+
+def _on_the_last_day(title: str) -> str:
+    """The title of a question about a period, with the date of its last day."""
+
+    def write(match: re.Match) -> str:
+        last = _date(match)  # in the year of the quarter
+        if last is None:
+            return match[0]
+        if last < date(last.year, 3 * int(match["quarter"]) - 2, 1):
+            last = last.replace(year=last.year + 1)  # such as (Dec 21 - Jan 1)
+        return f"{match['asked']} on {last}"
+
+    return PERIOD.sub(write, title)
 
 
 def _without_dates(title: str) -> str:
@@ -381,7 +371,7 @@ def _target(column: _Column, asked: dict[Period, set[date]]) -> date | None:
     """The date of the answer, on the calendar of a column."""
     named = {period for period, dates in asked.items() if dates}
     recent = column.dates[-VALUES:]
-    period, gap, last = column.period, column.gap(), recent[-1]
+    period, gap = column.period, column.gap()
     month_ends = False
     if period is Period.DAY and 28 <= gap <= 31:
         # One value per month. On the first or the last day, it is the value of that
@@ -396,10 +386,11 @@ def _target(column: _Column, asked: dict[Period, set[date]]) -> date | None:
     if len(asked.get(period, ())) != 1 or not named <= {period, Period.DAY}:
         return None
     (target,) = asked[period]
-    # A weekly series only has values on one day of the week, and a series by month can
-    # have one value every three.
+    # A weekly series only has values on one day of the week, a market has none on
+    # weekends, and a series by month can have one value every three.
     if period is Period.DAY:
-        fits = gap <= 1 or target.weekday() == last.weekday()
+        days = column.dates if gap <= 1 else recent[-1:]
+        fits = target.weekday() in {day.weekday() for day in days}
     else:
         *known, asked_for = (12 * day.year + day.month for day in (*recent, target))
         between = median(b - a for a, b in pairwise(known))
@@ -447,9 +438,9 @@ def _columns(source: Source, table: Table, today: date) -> Iterator[_Column]:
         ]
         if len(known) >= VALUES:
             days, values = zip(*sorted(known))
-            about = f"{source.title} {table.title}"
+            about = f"{source.about} {table.title}"
             signs = " ".join(sorted(set(SIGN.findall(" ".join(column)))))
-            yield _Column(source.url, about, name, signs, period, days, values)
+            yield _Column(source, about, name, signs, period, days, values)
 
 
 def dates_of(table: Table) -> tuple[int, Period, list[date | None]] | None:

@@ -40,7 +40,7 @@ MOTOR = (
     "One quarter of it comes from a statistical curve, made from the past values of the "
     "public series that the last line names."
 )
-SOURCES = "Before it asked them, the bot read these pages, which the question cites:\n"
+SOURCES = "Before it asked them, the bot read these pages:\n"
 SEARCHED = "Before it answered, it searched the web for:\n"
 
 Reader = Callable[[MetaculusQuestion], Study]
